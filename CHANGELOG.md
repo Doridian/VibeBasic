@@ -4,6 +4,23 @@ All notable changes to VibeBasic. Format follows Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-11-30
+
+### Fixed
+- `Open` and `Close` keep a file number and path reserved until the backend has finished, so an `Open` from another event can no longer truncate a file that is still opening or flushing.
+- `CDec` keeps every digit of text with grouping, a currency sign, parentheses or a trailing sign (`CDec("$12,345,678,901,234,567,890.25")`). A huge exponent raises overflow (error 6) instead of an internal error, and a tiny one rounds to zero.
+- AI answers no longer break when a provider ends lines with CR alone, when CRLF is split between chunks, or when the native stream starts with a split UTF-8 BOM. After a provider error, the browser releases the response stream.
+- Saving a project works for any filename the filesystem accepts, including names near its length limit.
+- A native SQLite write still waiting for its connection when the database is closed or the program restarts fails with error 3420 instead of running afterwards.
+- An `ADODB.Recordset` follows its row after an update changes the row's `INTEGER PRIMARY KEY`.
+- A DataGrid no longer edits or deletes the wrong row when `WillMove` cancels the move to the row the user clicked.
+- Overlapping IDE saves finish in order and apply to the project and revision that started them, so a newer edit stays unsaved and a late save no longer changes another project's path.
+
+### Changed
+- Built apps no longer load the IDE and AI settings code at startup, which roughly halves the JavaScript they load.
+- Faster `Dir()` on large folders, DataGrid cursor moves, Designer Select All on large forms, and native folder listings.
+- Native dependencies updated past published RustSec advisories (rusqlite 0.41 with SQLite from libsqlite3-sys 0.39, cookie, url, rustix). The Rust HTTP test mocks no longer pull in the unmaintained async-std.
+
 ## [0.14.0] - 2026-11-02
 
 ### Added
