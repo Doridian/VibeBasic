@@ -3,11 +3,12 @@
 // the tip that follows the cursor and closes; the hover and Ctrl+Shift+I; the Auto Quick Info option; Ask AI keeps Ctrl+I;
 // the break-mode data tip wins where it has a value. A real code window.
 import { beforeEach, expect, test, vi } from 'vitest';
+import { completionStatus } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { openCodeWindow, registerCodeActions, type CodeEnv, type CodeWindow } from '../../../src/ide/codeWindow';
 import { IdeState } from '../../../src/ide/ideState';
 import type { IdeActions } from '../../../src/ide/menus';
-import { builtin } from '../../../src/ide/intellisense/catalog';
+import { BUILTIN_TYPES, builtin } from '../../../src/ide/intellisense/catalog';
 import { quickInfoHover } from '../../../src/ide/intellisense/tips';
 import { addControlsCmd } from '../../../src/model/commands';
 import { newControl } from '../../../src/model/controls';
@@ -92,6 +93,36 @@ test('a statement call without parentheses shows Parameter Info after the space'
   type('Kill "a", ');
   expect(paramTip()?.textContent).toContain('Kill PathName');
   expect(bold()).toBeNull();
+  // statements whose arguments are separated by words: the bold follows the words, not the commas
+  set(SUB);
+  type('Open "a.txt" ');
+  expect(bold()).toBe('PathName');
+  type('For ');
+  expect(bold()).toBe('Mode');
+  type('Binary Access ');
+  expect(bold()).toBe('Access');
+  type('Read Write Lock ');
+  expect(bold()).toBeNull();
+  type('Write As ');
+  expect(bold()).toBe('FileNumber');
+  type('#1 Len = ');
+  expect(bold()).toBe('RecLen');
+  set(SUB);
+  type('Open "x As y, For" ');
+  expect(bold()).toBe('PathName');                   // words inside a string are no clauses
+  set(SUB);
+  type('Name "a" ');
+  expect(bold()).toBe('OldPathName');
+  type('As ');
+  expect(bold()).toBe('NewPathName');
+  set(SUB + 'Dim s As String\n  ');
+  type('LSet s ');
+  expect(bold()).toBe('StringVar');
+  type('= ');
+  expect(bold()).toBe('String');
+  set(SUB + 'Dim s As String\n  ');
+  type('RSet s = ');
+  expect(bold()).toBe('String');
   // a word that is no call opens nothing
   set(SUB + 'Dim x As Integer\n  ');
   type('x ');
@@ -102,9 +133,9 @@ test("the project's own Sub shows its parameters", () => {
   set('Private Sub Greet(ByVal Who As String, Optional Times As Integer)\nEnd Sub\n' + SUB);
   type('Greet ');
   expect(paramTip()?.textContent).toContain('Greet(');
-  expect(bold()).toContain('Who As String');
+  expect(bold()).toBe('Who As String');               // ByRef and ByVal are not shown, as in VB6 for an implicit ByRef
   type('"Ann", ');
-  expect(bold()).toContain('Times As Integer');
+  expect(bold()).toBe('[Times As Integer]');
   expect(paramTip()?.textContent).toContain('A Sub of your project.');
 });
 
@@ -133,19 +164,27 @@ test('Escape and ) close it; Ctrl+Shift+I shows it again inside a call', () => {
   expect(bold()).toBe('Prompt');
   type(')');
   expect(paramTip()).toBeNull();
-  // Escape is left to the others when no tip is open: it still closes the list
+  // with the constant list open too, one Escape closes both the tip and the list
   set(SUB);
   type('MsgBox "Hi", ');
   expect(paramTip()).not.toBeNull();
-  key('Escape');
+  expect(completionStatus(view.state)).not.toBeNull();
   key('Escape');
   expect(paramTip()).toBeNull();
-  // the end of the statement closes it too
+  expect(completionStatus(view.state)).toBeNull();
+  // the end of the statement closes it too: another line, or a `:` that starts the next statement
   set(SUB);
   type('MsgBox("a", ');
   expect(paramTip()).not.toBeNull();
   view.dispatch({ selection: { anchor: 0 } });
   expect(paramTip()).toBeNull();
+  set(SUB);
+  type('MsgBox "a", ');
+  expect(paramTip()).not.toBeNull();
+  type(': ');
+  expect(paramTip()).toBeNull();
+  type('Kill ');
+  expect(paramTip()?.textContent).toContain('Kill PathName');
 });
 
 test('hovering a variable shows its type and where it is declared; a built-in shows its explanation', () => {
@@ -164,6 +203,13 @@ test('hovering a variable shows its type and where it is declared; a built-in sh
   set(SUB + 'MsgBox "abc", vbYesNo\nEnd Sub');
   expect(hover('vbYesNo')).toContain('vbYesNo = 4');
   expect(hover('abc')).toBeNull();
+  // after As a name is a type, not the function of the same name
+  set(SUB + 'Dim s As String\n  Dim d As Date\n  Dim c As New Collection\nEnd Sub');
+  expect(hover('String')).toContain(BUILTIN_TYPES.find(e => e.name === 'String')!.info);
+  expect(hover('String')).not.toContain(builtin('String')!.info);
+  expect(hover('Date')).toContain(BUILTIN_TYPES.find(e => e.name === 'Date')!.info);
+  expect(hover('Date')).not.toContain(builtin('Date')!.info);
+  expect(hover('Collection')).toContain('Collection');
 });
 
 test('Ctrl+Shift+I outside a call shows Quick Info for the word at the cursor', () => {

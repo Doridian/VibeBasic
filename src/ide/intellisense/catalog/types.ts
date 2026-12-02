@@ -28,9 +28,12 @@ export interface Entry {
   value?: string;
 }
 
-/** One parameter as VB6 writes it in a signature: `[Buttons As VbMsgBoxStyle = vbOKOnly]`, `ParamArray Args`. */
+/**
+ * One parameter as VB6 writes it in a signature: `[Buttons As VbMsgBoxStyle = vbOKOnly]`, `ParamArray Args`. ByRef and ByVal
+ * are not shown: the index does not know whether the code wrote them, and VB6 shows them only where it did.
+ */
 export function paramText(p: Param): string {
-  let s = (p.paramArray ? 'ParamArray ' : p.byRef ? 'ByRef ' : '') + p.name;
+  let s = (p.paramArray ? 'ParamArray ' : '') + p.name;
   if (p.type) s += ' As ' + p.type;
   if (p.default !== undefined) s += ' = ' + p.default;
   return p.optional || p.paramArray ? `[${s}]` : s;

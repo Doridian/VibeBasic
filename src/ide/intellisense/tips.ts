@@ -74,11 +74,36 @@ export function boldParam(e: Entry, argIndex: number): number {
   return last && (last.paramArray || /List$/.test(last.name)) ? sig.length - 1 : -1;
 }
 
+/**
+ * The statements whose arguments are separated by words, not commas: each word (or `=`) starts the parameter at that index
+ * of the signature, or a part that is no parameter (-1: nothing in bold). Commas mean nothing in them.
+ */
+const CLAUSES: Record<string, Record<string, number>> = {
+  open: { for: 1, access: 2, shared: -1, lock: -1, as: 3, len: 4 },
+  name: { as: 1 },
+  lset: { '=': 1 },
+  rset: { '=': 1 },
+};
+
+/** The parameter a statement with clauses is at: the last clause word the typed arguments have passed, outside strings and parentheses. */
+function clauseParam(clauses: Record<string, number>, args: string): number {
+  let at = 0;
+  let depth = 0;
+  for (const m of args.matchAll(/"[^"]*"?|[()]|\w+|=/g)) {
+    const t = m[0];
+    if (t === '(') depth++;
+    else if (t === ')') depth--;
+    else if (depth === 0 && t[0] !== '"' && lc(t) in clauses) at = clauses[lc(t)];
+  }
+  return at;
+}
+
 const tipDom = (cls: string, head: Node | string, info: string) =>
   h('div', { class: `cm-vb-tip ${cls}` }, h('div', { class: 'cm-vb-tip-sig' }, head), ...(info ? [h('div', { class: 'cm-vb-tip-info' }, info)] : []));
 
 // ---- Parameter Info -------------------------------------------------------------------------------------------------------
 
+/** `argIndex` counts the commas before the cursor; for a statement with clauses it is the parameter's index itself. */
 interface ParamTip { entry: Entry; argIndex: number; anchor: number }
 
 /** Where the string the cursor is in opens on its line: the cursor itself when it is in no string; null in a comment. */
@@ -109,7 +134,8 @@ function paramAt(state: EditorState, env: TipEnv): ParamTip | null {
     if (entry && (entry.signature || entry.kind === 'method')) {
       const name = /^\s*(\w+)/.exec(c.callee[c.callee.length - 1])?.[1] ?? '';
       const anchor = Math.max(state.doc.lineAt(c.openPos).from, c.openPos - name.length);
-      return { entry, argIndex: c.argIndex, anchor };
+      const clauses = entry.kind === 'statement' && !c.paren ? CLAUSES[lc(entry.name)] : undefined;
+      return { entry, argIndex: clauses ? clauseParam(clauses, text.slice(c.openPos, head)) : c.argIndex, anchor };
     }
   }
   return null;
@@ -212,9 +238,14 @@ const constantNamed = (name: string) => (constants ??= new Map(allConstants().ma
 const wordNamed = (name: string) => (words ??= new Map([...BUILTIN_TYPES, ...KEYWORDS].map(e => [lc(e.name), e]))).get(lc(name));
 
 /** What a plain name (no dot before it) is, seen from a line of the module: the project's names first, as VB6 resolves them. */
-function nameTip(state: EditorState, env: TipEnv, word: string, to: number, line: number): { title: string; info: string } | null {
+function nameTip(state: EditorState, env: TipEnv, word: string, from: number, to: number, line: number): { title: string; info: string } | null {
   const mod = env.moduleName();
   const own = env.ix.module(mod);
+  // after As (or As New) a name is a type: `Dim s As String` is not the String function
+  if (/\bas\s+(?:new\s+)?$/i.test(state.sliceDoc(state.doc.lineAt(from).from, from))) {
+    const t = typeTip(env, mod, line, word);
+    if (t) return t;
+  }
   if (lc(word) === 'me') {
     if (own?.kind === 'form') return { title: `Me As ${own.name}`, info: 'The form this code belongs to.' };
     if (own?.kind === 'class') return { title: `Me As ${own.name}`, info: 'The object of this class that runs the code.' };
@@ -232,6 +263,16 @@ function nameTip(state: EditorState, env: TipEnv, word: string, to: number, line
   if (g) return { title: word, info: objectType(g)?.info ?? '' };
   const c = constantNamed(word) ?? wordNamed(word);
   return c ? entryTip(c) : null;
+}
+
+/** A type name: a built-in type, then the project's classes, forms, Types and Enums, then the object types. */
+function typeTip(env: TipEnv, mod: string, line: number, word: string): { title: string; info: string } | null {
+  const b = BUILTIN_TYPES.find(e => lc(e.name) === lc(word));
+  if (b) return entryTip(b);
+  const own = env.ix.named(mod, line, word).find(s => s.kind === 'class' || s.kind === 'form' || s.kind === 'type' || s.kind === 'enum');
+  if (own) return symTip(own, mod);
+  const ot = objectType(word);
+  return ot ? { title: ot.name, info: ot.info } : null;
 }
 
 /** The Quick Info of the word around `pos` (or ending at it), or null. */
@@ -253,7 +294,7 @@ function quickAt(state: EditorState, env: TipEnv, pos: number): QuickTip | null 
     const t = chain.length ? typeOfChain(env.ix, env.moduleName(), line.number, chain) : null;
     const e = t && membersOf(env.ix, t).find(x => lc(x.name) === lc(word));
     tip = e ? entryTip(e) : null;
-  } else if (wordContext(text, to)) tip = nameTip(state, env, word, to, line.number);
+  } else if (wordContext(text, to)) tip = nameTip(state, env, word, from, to, line.number);
   return tip && { from, to, ...tip };
 }
 
