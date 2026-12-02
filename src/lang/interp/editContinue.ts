@@ -1,6 +1,6 @@
 // Edit and Continue: matching edited code with the running code (pure helpers), and applying it in break mode (plan, then
 // commit, so nothing is half-applied).
-import type { ModuleAst, ProcDecl, Stmt } from '../ast';
+import type { ModuleAst, ProcDecl, Stmt, VarDecl, VBTypeName } from '../ast';
 import { compileProblems } from '../compileCheck';
 import { VBRuntimeError, VBSyntaxError } from '../errors';
 import { parseModule } from '../parser';
@@ -226,7 +226,7 @@ function planLocals(rt: Runtime, module: ModuleScope, live: ProcDecl, op: ProcDe
   const frames = [...rt.runs].flatMap(r => r.frames).filter(f => f.proc === live);
   const plan: LocalsPlan = { live, running: frames.length > 0, adds: [], puts: [], values: [] };
   const scratch = new Map(frames.map(f => [f, scratchFrame(f)]));
-  const isStatic = (d: LocalDecl) => d.kind === 'dim' && (d.decl.scope === 'static' || live.isStatic);
+  const isStatic = (d: LocalDecl, p: ProcDecl) => d.kind === 'dim' && (d.decl.scope === 'static' || p.isStatic);
   const cannotConvert = (name: string) => `You changed the type of ${name}, which holds a value that cannot be converted.`;
   const make = (f: Frame, d: LocalDecl): MadeLocal | Extract<EditResult, { kind: 'compileError' }> => {
     const tmp = scratch.get(f)!;
@@ -245,14 +245,27 @@ function planLocals(rt: Runtime, module: ModuleScope, live: ProcDecl, op: ProcDe
     if (od && same(shape(od), shape(nd))) continue;
     if (!od) {
       for (const f of frames) {
-        if (f.locals.has(key)) continue;   // a variable made without a Dim (no Option Explicit) stays as it is
-        const made = make(f, nd);
-        if ('kind' in made) return made;
-        plan.adds.push([f, nd, made]);
+        const had = f.locals.get(key);
+        if (had && (had === f.returnVar || np.params.some(p => lc(p.name) === key))) continue;   // a duplicate declaration
+        if (!had) {
+          const made = make(f, nd);
+          if ('kind' in made) return made;
+          plan.adds.push([f, nd, made]);
+        } else if (nd.kind === 'const') {
+          // a variable the code made without a Dim (no Option Explicit): now the Const
+          const made = make(f, nd);
+          if ('kind' in made) return made;
+          plan.puts.push([f.locals, key, made.v]);
+        } else if (isStatic(nd, np)) {
+          return `You added a Static ${nd.decl.name}, which ${live.name} already uses without a Dim.`;
+        } else {
+          const r = retype([[f.locals, had]], had.type, undefined, nd.decl);
+          if (r) return r;
+        }
       }
       continue;
     }
-    if (od.kind !== nd.kind || isStatic(od) !== isStatic(nd)) {
+    if (od.kind !== nd.kind || isStatic(od, op) !== isStatic(nd, np)) {
       // a Dim turned Static (or back, or into a Const) would change where the variable lives while it is used
       if (plan.running) return `You changed a Dim, Static or Const in ${live.name}, which is running.`;
       continue;
@@ -268,17 +281,27 @@ function planLocals(rt: Runtime, module: ModuleScope, live: ProcDecl, op: ProcDe
     // a Dim or Static whose declaration changed: its variables (a Static's: in the frames and in every store)
     const vars: [Map<string, Variable>, Variable][] = [];
     for (const f of frames) { const v = f.locals.get(key); if (v) vars.push([f.locals, v]); }
-    if (isStatic(nd)) {
+    if (isStatic(nd, np)) {
       for (const store of [rt.staticsOf(live), ...[...rt.instances].map(i => i.staticsOf(live))]) {
         const v = store?.get(key);
         if (v) vars.push([store!, v]);
       }
     }
     if (vars.length === 0) continue;
-    const o = od.decl as typeof nd.decl, n = nd.decl;
-    const oldType = rt.resolveType(o.type, module), type = rt.resolveType(n.type, module);
-    const scalar = (t: typeof type) => typeof t === 'string' && t !== 'Object';
-    if (o.isArray || n.isArray || o.isNew || n.isNew || !scalar(oldType) || !scalar(type)) return cannotConvert(n.name);
+    const o = od.decl as VarDecl;
+    const r = retype(vars, rt.resolveType(o.type, module), o, nd.decl);
+    if (r) return r;
+  }
+  return plan;
+
+  /**
+   * Plans `vars` (each a variable and where it is kept), declared `o` with type `oldType` (no `o`: made without a Dim),
+   * as declared `n`: the value converted into a new variable over the same slot. A string: they cannot be converted.
+   */
+  function retype(vars: [Map<string, Variable>, Variable][], oldType: VBTypeName, o: VarDecl | undefined, n: VarDecl): string | undefined {
+    const type = rt.resolveType(n.type, module);
+    const scalar = (t: VBTypeName) => typeof t === 'string' && t !== 'Object';
+    if (o?.isArray || n.isArray || o?.isNew || n.isNew || !scalar(oldType) || !scalar(type)) return cannotConvert(n.name);
     const done = new Map<Variable, Variable>();
     for (const [map, v] of vars) {
       let nv = done.get(v);
@@ -293,10 +316,10 @@ function planLocals(rt: Runtime, module: ModuleScope, live: ProcDecl, op: ProcDe
         done.set(v, nv);
         plan.values.push([nv, value]);
       }
-      plan.puts.push([map, key, nv]);
+      plan.puts.push([map, lc(n.name), nv]);
     }
+    return undefined;
   }
-  return plan;
 }
 
 /** Applies a locals plan (after the procedure's new code is in place). */

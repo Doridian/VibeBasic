@@ -717,6 +717,7 @@ export function forgetCaches(p: ProcDecl): void {
  */
 function* declareLocals(f: Frame): Gen<void> {
   const proc = f.proc!;
+  const rt = f.run.rt;
   for (const item of localDecls(proc)) {
     const d = item.decl;
     const key = lc(d.name);
@@ -724,7 +725,23 @@ function* declareLocals(f: Frame): Gen<void> {
     for (;;) {
       f.line = d.line;
       try {
-        putLocal(f, key, yield* makeLocal(f, item));
+        // the same as makeLocal + putLocal below, inline: this runs on every call
+        if (item.kind === 'const') {
+          const value = yield* evalExpr(f, item.decl.value);
+          const type = rt.resolveType(item.decl.type, f.module);
+          f.locals.set(key, new Variable(d.name, type, new VBRef(storeValue(value, type)), { isConst: true }));
+        } else if (item.decl.scope === 'static' || proc.isStatic) {
+          const store = f.instance ? f.instance.staticStore(proc) : rt.staticStore(proc);
+          let v = store.get(key);
+          if (!v) {
+            v = yield* declareVariable(f, item.decl);
+            v.opts.shared = true;   // it outlives the call
+            store.set(key, v);
+          }
+          f.locals.set(key, v);
+        } else {
+          f.locals.set(key, yield* declareVariable(f, item.decl));
+        }
         break;
       } catch (e) {
         // On Error has not run yet: the error is unhandled (RETRY on Continue) or goes to a caller (rethrown)
@@ -737,10 +754,10 @@ function* declareLocals(f: Frame): Gen<void> {
   f.line = proc.line;
 }
 
-/** A local made for a declaration; `store`: a Static variable that is new, to be put in its store too. */
-export interface MadeLocal { v: Variable; store?: Map<string, Variable> }
+/** A local made for a declaration; `newStatic`: a Static variable that is new, to be put in its store too. */
+export interface MadeLocal { v: Variable; newStatic?: true }
 
-/** The variable procedure entry makes for one declaration of `f`'s procedure (nothing is stored). */
+/** The variable `declareLocals` makes for one declaration of `f`'s procedure (nothing is stored, no store is made). */
 function* makeLocal(f: Frame, item: LocalDecl): Gen<MadeLocal> {
   const proc = f.proc!;
   const rt = f.run.rt;
@@ -751,22 +768,23 @@ function* makeLocal(f: Frame, item: LocalDecl): Gen<MadeLocal> {
     return { v: new Variable(d.name, type, new VBRef(storeValue(value, type)), { isConst: true }) };
   }
   if (item.decl.scope === 'static' || proc.isStatic) {
-    const store = f.instance ? f.instance.staticStore(proc) : rt.staticStore(proc);
-    const had = store.get(lc(d.name));
+    const had = (f.instance ? f.instance.staticsOf(proc) : rt.staticsOf(proc))?.get(lc(d.name));
     if (had) return { v: had };
     const v = yield* declareVariable(f, item.decl);
     v.opts.shared = true;   // it outlives the call
-    return { v, store };
+    return { v, newStatic: true };
   }
   return { v: yield* declareVariable(f, item.decl) };
 }
 
 function putLocal(f: Frame, key: string, m: MadeLocal): void {
   let v = m.v;
-  if (m.store) {
-    const had = m.store.get(key);
+  if (m.newStatic) {
+    const proc = f.proc!;
+    const store = f.instance ? f.instance.staticStore(proc) : f.run.rt.staticStore(proc);
+    const had = store.get(key);
     if (had) v = had;
-    else m.store.set(key, v);
+    else store.set(key, v);
   }
   f.locals.set(key, v);
 }

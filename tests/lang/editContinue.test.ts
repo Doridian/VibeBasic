@@ -311,6 +311,24 @@ test('a new Const whose value fails is a compile error, and nothing is applied',
   expect(host.lines()).toEqual(['x']);
 });
 
+test('a Const added for a name the code made without a Dim replaces it', async () => {
+  const old = src('Sub Main()', '  x = K', '  Stop', '  Debug.Print K; x', 'End Sub');
+  const edited = src('Sub Main()', '  Const K = 5', '  x = K', '  Stop', '  Debug.Print K; x', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(edited), 4); });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual([' 5 ']);   // x took K's value (Empty) before the edit
+});
+
+test('a Dim added for a name the code made without a Dim converts it', async () => {
+  const old = src('Sub Main()', '  t = 30000', '  Stop', '  t = t + 10000', '  Debug.Print t; TypeName(t)', 'End Sub');
+  const edited = old.replace('Sub Main()', 'Sub Main()\n  Dim t As Integer');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), (p, n) => { if (n === 1) r = p.applyEdits(mod1(edited), 4); }, (_p, h) => { h.errorChoice = 'end'; });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['[Error 6 at Module1:5] Overflow']);
+});
+
 test('changing a local array to a scalar means restart', async () => {
   const old = src('Sub Main()', '  Dim a(3) As Integer', '  Stop', '  Debug.Print UBound(a)', 'End Sub');
   let r: EditResult | undefined;
