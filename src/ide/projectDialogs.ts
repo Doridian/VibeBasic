@@ -259,7 +259,10 @@ export async function showComponents(ide: IdeState, doc: Document = document): P
   render();
   showInfo();
   const browse = h('button', { type: 'button', disabled: true }, 'Browse...');
-  const side = h('div', { class: 'cmp98-side' }, browse, h('div', {}, only, h('label', { for: 'cmp98-only' }, 'Selected Items Only')));
+  // not in VB6: checks every component at once, so all their controls come into the Toolbox (OK or Apply)
+  const selectAll = h('button', { type: 'button' }, 'Select All');
+  selectAll.addEventListener('click', () => { for (const c of all) checked.add(c.file); render(); });
+  const side = h('div', { class: 'cmp98-side' }, selectAll, browse, h('div', {}, only, h('label', { for: 'cmp98-only' }, 'Selected Items Only')));
   const body = h('div', { class: 'cmp98' },
     h('div', { class: 'cmp98-top' }, list, side),
     h('fieldset', { class: 'cmp98-info' }, nameEl, locEl));

@@ -45,3 +45,18 @@ test('the Toolbox follows Project > Components; unchecking a component in use is
   await done;
   expect(tools()).toContain('SSTab');
 });
+
+test('Select All checks every component; OK puts all their controls in the Toolbox, and Undo takes it back', async () => {
+  const ide = new IdeState();
+  const done = showComponents(ide, document);
+  const boxes = () => [...document.querySelectorAll<HTMLInputElement>('.cmp98-list input[type=checkbox]')];
+  expect(boxes().some(b => !b.checked)).toBe(true);
+  press('Select All');
+  expect(boxes().every(b => b.checked)).toBe(true);
+  press('OK');
+  await done;
+  const { availableComponents } = await import('../../src/model/components');
+  expect(ide.project.components).toHaveLength(availableComponents().length);
+  ide.stack.undo();
+  expect(ide.project.components).toEqual([]);
+});
