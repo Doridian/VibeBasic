@@ -702,6 +702,9 @@ export class Program {
     return { kind: 'applied' };
   }
 
+  /** The source text a module (form, module or class, by name) runs now, or undefined for an unknown module. */
+  sourceOf(moduleName: string): string | undefined { return this.rt.sources.get(moduleName.toLowerCase()); }
+
   /** A path of the program as a full path (POSIX, or Windows on Windows), like Open resolves it (relative to CurDir, which starts as App.Path). */
   resolvePath(path: string): string { return this.rt.files.resolve(path); }
 

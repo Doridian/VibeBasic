@@ -35,6 +35,8 @@ export interface CodeWindow {
   gotoProcedure(objectName: string, eventName: string): void;
   gotoLine(line: number): void;
   setBreakLine(line: number | null): void;
+  /** The yellow line's current line number (it follows its statement while the user edits in break mode), or null. */
+  getBreakLine(): number | null;
   /** Call Stack > Show: the green triangle on the line of a calling procedure (null removes it). Optional for test doubles. */
   setCallLine?(line: number | null): void;
   markErrorLines(lines: number[]): void;
@@ -99,7 +101,8 @@ const breakEffect = StateEffect.define<number | null>();
 const breakField = StateField.define<number | null>({
   create: () => null,
   update(v, tr) {
-    if (v !== null && tr.docChanged) v = tr.changes.mapPos(v);
+    // text typed at the start of the yellow line (Enter there) goes above it: the marker stays with its statement
+    if (v !== null && tr.docChanged) v = tr.changes.mapPos(v, 1);
     for (const e of tr.effects) if (e.is(breakEffect)) v = e.value;
     return v;
   },
@@ -413,7 +416,7 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
   };
 
   function leaveLine(v: EditorView, n: number, newLine: number): void {
-    if (n > v.state.doc.lines || v.state.readOnly) return;   // run / break mode: no prettifying, no syntax check
+    if (n > v.state.doc.lines || ide.mode !== 'design') return;   // run / break mode: no prettifying, no syntax check
     const line = v.state.doc.line(n);
     let text = prettifyLine(line.text, known());
     text = fixMemberCase(text, form()?.name ?? '', controls().map(c => ({ name: c.name, type: c.type })), ide.project.forms.map(f => f.name));
@@ -460,8 +463,8 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     syncCombos();
   }
 
-  // Read-only in run and break mode (edit-and-continue comes in phase 6)
-  const lockExt = (): Extension => [EditorState.readOnly.of(ide.mode !== 'design'), EditorView.editable.of(ide.mode === 'design')];
+  // Read-only while the program runs; editable in design and break mode (Edit and Continue applies the edits on F5 / a step)
+  const lockExt = (): Extension => [EditorState.readOnly.of(ide.mode === 'run'), EditorView.editable.of(ide.mode !== 'run')];
   const lock = new Compartment();
   // Tools > Options: palette, font size, procedure separator
   const look = new Compartment(), separator = new Compartment();
@@ -520,16 +523,16 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     view.dispatch({ effects: kept.filter(n => n <= view.state.doc.lines).map(n => bpEffect.of({ toggle: view.state.doc.line(n).from })) });
     saved(ide).delete(itemId);
   }
-  // Right-click: Cut / Copy / Paste / Select All (+ Ask AI... in design mode); Copy and Select All only in run/break mode.
+  // Right-click: Cut / Copy / Paste / Select All (+ Ask AI... in design mode); Copy and Select All only in run mode.
   const copy = () => editCopy(view), cut = () => editCut(view), paste = () => editPaste(view);
   const selectAll = () => editSelectAll(view);
   editorEl.addEventListener('contextmenu', e => {
     e.preventDefault();
     const askAi = envs.get(ide)?.actions?.askAi;
-    const items: PopupItem[] = ide.mode === 'design'
+    const items: PopupItem[] = ide.mode !== 'run'
       ? [{ label: 'Cut', action: () => { void cut(); } }, { label: 'Copy', action: () => { void copy(); } },
         { label: 'Paste', action: () => { void paste(); } }, { label: 'Select All', action: selectAll },
-        ...(askAi ? [{ separator: true } as const, { label: 'Ask AI...', action: () => askAi() }] : [])]
+        ...(askAi && ide.mode === 'design' ? [{ separator: true } as const, { label: 'Ask AI...', action: () => askAi() }] : [])]
       : [{ label: 'Copy', action: () => { void copy(); } }, { label: 'Select All', action: selectAll }];
     popupMenu(editorEl.ownerDocument, e.clientX, e.clientY, items);
   });
@@ -594,7 +597,7 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
         if (!t || !ev) return;
         name = `${t.name}_${ev.name}`;
         if (!findProcedureRange(src(), name)) {
-          if (view.state.readOnly) return;   // run / break mode: only an existing procedure is shown, no stub is added
+          if (ide.mode !== 'design') return;   // run / break mode: only an existing procedure is shown, no stub is added
           const r = insertProcedure(src(), buildEventStub(t.name, t.isArray, ev));
           const baseLen = src().replace(/\s+$/, '').length;
           view.dispatch({
@@ -611,6 +614,10 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     setBreakLine(n) {
       view.dispatch({ effects: [breakEffect.of(n === null ? null : lineStart(n)), ...(n === null ? [] : revealEffects(view.state, lineStart(n)))], scrollIntoView: false });
       if (n !== null) view.dispatch({ effects: EditorView.scrollIntoView(lineStart(n), { y: 'center' }) });
+    },
+    getBreakLine() {
+      const p = view.state.field(breakField);
+      return p === null ? null : view.state.doc.lineAt(p).number;
     },
     setCallLine(n) {
       if (!closed) view.dispatch({ effects: callEffect.of(n === null ? null : lineStart(n)) });

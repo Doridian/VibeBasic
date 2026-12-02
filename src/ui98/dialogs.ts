@@ -275,3 +275,16 @@ export async function compileErrorBox(doc: Document, message: string, o: { askAi
   });
   return v === 'ai' ? 'ai' : 'ok';
 }
+
+/**
+ * Edit and Continue: an edit made in break mode that the running program cannot take. Restart (Enter) ends the program and
+ * starts it with the new code; Undo the edit (Escape, the close box) puts the code back and stays in break mode.
+ */
+export async function restartDialog(doc: Document, reason: string): Promise<'restart' | 'undo'> {
+  const v = await showDialog98(doc, {
+    title: 'VibeBasic',
+    content: messageContent(`This edit means the program must start again.${reason ? `\n\n${reason}` : ''}`, 'exclamation'),
+    buttons: [{ label: 'Restart', value: 'restart', default: true }, { label: 'Undo the edit', value: 'undo', cancel: true }],
+  });
+  return v === 'restart' ? 'restart' : 'undo';
+}

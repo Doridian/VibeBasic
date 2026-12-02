@@ -23,8 +23,12 @@ function designHost(print: (t: string, nl: boolean) => void): Host {
   };
 }
 
-export function createImmediateWindow(host: HTMLElement, run: () => RunSession | null, project: () => Project):
-  { print(text: string, newline: boolean): void; show(): void; focus(): void } {
+/**
+ * `beforeCommand`: called before a line runs in the running program (Edit and Continue applies the code window's edits);
+ * the line runs only when it resolves to 'continue'.
+ */
+export function createImmediateWindow(host: HTMLElement, run: () => RunSession | null, project: () => Project,
+  o: { beforeCommand?: () => Promise<string> } = {}): { print(text: string, newline: boolean): void; show(): void; focus(): void } {
   const ta = h('textarea', { class: 'imm98', spellcheck: 'false', 'aria-label': 'Immediate' }) as HTMLTextAreaElement;
   host.appendChild(ta);
   /** While a line runs: where its Debug.Print output goes (start of the line below it). */
@@ -41,6 +45,7 @@ export function createImmediateWindow(host: HTMLElement, run: () => RunSession |
   }
 
   async function evaluate(line: string): Promise<string> {
+    if (o.beforeCommand && run() && !run()!.ended && await o.beforeCommand() !== 'continue') return '';
     const s = run();
     if (s && !s.ended) return s.immediate(line);
     const p = project();

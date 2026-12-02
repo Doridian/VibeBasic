@@ -348,7 +348,7 @@ export async function showCallStack(doc: Document, entries: string[]): Promise<n
 /** What the run controller offers the debug windows (RunController). */
 export interface DebugRun {
   readonly session: { program: { debug: ProgramDebugger }; immediate(text: string): Promise<string> } | null;
-  setNextStatement(moduleName: string, line: number): string | null;
+  setNextStatement(moduleName: string, line: number): Promise<string | null>;
   showNextStatement(): void;
   showStackFrame(e: StackEntry, newest: boolean): void;
 }
@@ -449,7 +449,7 @@ export function registerDebugActions(ide: IdeState, actions: IdeActions, env: De
   actions.setNextStatement = async () => {
     const c = env.code();
     if (!c || ide.mode !== 'break') return;
-    const err = env.run.setNextStatement(c.moduleName, c.line);
+    const err = await env.run.setNextStatement(c.moduleName, c.line);
     if (err) await messageBox98(doc, { prompt: err, title: 'VibeBasic', buttons: 48 });
   };
   actions.showNextStatement = () => env.run.showNextStatement();

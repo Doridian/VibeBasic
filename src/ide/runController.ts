@@ -13,10 +13,11 @@ import { findSyntaxErrors } from '../lang/parser';
 import { parseCondConsts, type CondConsts } from '../lang/condComp';
 import { listProcedures } from '../model/procedures';
 import { lineOperands } from '../ai/context';
+import { compositeCmd, setCodeCmd } from '../model/commands';
 import { moduleKind } from '../model/types';
 import { RunSession } from '../run/session';
 import type { FormHost } from '../run/formHost';
-import { compileErrorBox, messageBox98 } from '../ui98/dialogs';
+import { compileErrorBox, messageBox98, restartDialog } from '../ui98/dialogs';
 import { breakpointsOf, type CodeWindow } from './codeWindow';
 import type { IdeState } from './ideState';
 
@@ -41,6 +42,8 @@ export interface ErrorToFix {
 /** How a debug command starts or goes on: a step, or Run To Cursor (a one-shot breakpoint). */
 export type DebugGo = { step: 'into' | 'over' | 'out' } | { runTo: { moduleName: string; line: number } };
 
+const norm = (s: string) => s.replace(/\r\n?/g, '\n');
+
 export class RunController {
   session: RunSession | null = null;
   private pendingBreak: ((a: 'continue' | 'end') => void) | null = null;
@@ -53,6 +56,8 @@ export class RunController {
   /** Set while in break mode on an unhandled error (Tools > Ask AI about this error). */
   breakError: Omit<ErrorToFix, 'vars'> | null = null;
   private starting = false;
+  /** Set while Edit and Continue applies edits (its dialogs may be open): F5, a step or a command waits for nothing twice. */
+  private applying = false;
   /** The previous run's host teardown: a new run waits for it (Shift+F5), so it cannot destroy the new run's windows. */
   private lastDispose: Promise<void> = Promise.resolve();
 
@@ -121,6 +126,7 @@ export class RunController {
   /** F5 / Ctrl+F5. In break mode F5 continues. With `go`, a step or Run To Cursor (Debug menu). */
   async start(fullCompile: boolean, go?: DebugGo): Promise<void> {
     if (this.ide.mode === 'break') {
+      if (await this.applyEdits() !== 'continue' || this.ide.mode !== 'break') return;   // Edit and Continue first
       if (go && this.session) this.arm(this.session, go);
       this.pendingBreak?.('continue');
       return;
@@ -142,6 +148,63 @@ export class RunController {
       session.end();
       const msg = e instanceof Error ? e.message : String(e);
       await messageBox98(this.doc, { prompt: `Could not start the program:\n${msg}`, title: 'VibeBasic', buttons: 16 }).catch(() => {});
+    }
+  }
+
+  /**
+   * Edit and Continue (break mode): applies every form and module whose code differs from what the running program has.
+   * 'continue': nothing to apply, or applied (the caller goes on). 'stay': a compile error was shown, or the user chose Undo
+   * the edit in the restart dialog (the code is back as the program has it); the program stays in break mode.
+   * 'restarted': the user chose Restart; the program was ended and started again with the new code.
+   */
+  async applyEdits(): Promise<'continue' | 'stay' | 'restarted'> {
+    const s = this.session;
+    if (!s || this.ide.mode !== 'break') return 'continue';
+    if (this.applying) return 'stay';
+    const p = this.ide.project;
+    const items = [
+      ...p.forms.map(f => ({ id: f.id, name: f.name, kind: 'form' as const, code: f.code })),
+      ...p.modules.map(m => ({ id: m.id, name: m.name, kind: moduleKind(m), code: m.code })),
+    ];
+    const changed = items.flatMap(it => {
+      const running = s.program.sourceOf(it.name);
+      return running !== undefined && norm(running) !== norm(it.code) ? [{ ...it, running }] : [];
+    });
+    if (changed.length === 0) return 'continue';
+    this.applying = true;
+    try {
+      for (const w of this.errorWins.splice(0)) try { w.markErrorLines([]); } catch { /* window closed */ }
+      let breakLine: number | undefined;
+      try { breakLine = this.breakWin?.getBreakLine() ?? undefined; } catch { /* window closed */ }
+      const r = s.program.applyEdits(changed.map(c => ({ name: c.name, kind: c.kind, source: c.code })), breakLine);
+      if (r.kind === 'applied') {
+        this.syncBreakpoints();   // breakpoint lines moved with the edits
+        return 'continue';
+      }
+      if (r.kind === 'compileError') {
+        const e = new VBSyntaxError(r.message, r.line, 1);
+        e.moduleName = r.module;
+        await this.showCompileError(e);
+        return 'stay';
+      }
+      if (await restartDialog(this.doc, r.reason) === 'restart') {
+        if (this.session !== s) return 'restarted';   // ended meanwhile
+        await this.endAndWait();
+        this.applying = false;
+        await this.start(false);
+        return 'restarted';
+      }
+      // Undo the edit: every changed module's code back to what the program runs, as one undoable change
+      if (this.session === s) {
+        const cmds = changed.flatMap(c => {
+          const it = [...p.forms, ...p.modules].find(x => x.id === c.id);
+          return it && it.code !== c.running ? [setCodeCmd(c.id, c.running)] : [];
+        });
+        if (cmds.length) this.ide.stack.execute(compositeCmd('Undo the edit', cmds));
+      }
+      return 'stay';
+    } finally {
+      this.applying = false;
     }
   }
 
@@ -234,7 +297,8 @@ export class RunController {
    * Debug > Set Next Statement (Ctrl+F9) on `line` of a module's code window: the program goes on from that statement of
    * the stopped procedure (it breaks there again first). Returns null when done, else the message to show.
    */
-  setNextStatement(moduleName: string, line: number): string | null {
+  async setNextStatement(moduleName: string, line: number): Promise<string | null> {
+    if (this.ide.mode !== 'break' || await this.applyEdits() !== 'continue') return null;   // `line` is a line of the edited code
     const s = this.session, at = this.breakAt;
     if (this.ide.mode !== 'break' || !s || !at || !this.pendingBreak) return null;
     if (at.moduleName.toLowerCase() !== moduleName.toLowerCase() || !at.procName) return 'Can\'t set the next statement outside the current procedure';
@@ -247,7 +311,9 @@ export class RunController {
   showNextStatement(): void {
     const at = this.breakAt;
     const id = at && this.itemId(at.moduleName);
-    if (at && id) this.openCode(id).gotoLine(at.line);
+    if (!at || !id) return;
+    const w = this.openCode(id);
+    w.gotoLine((w === this.breakWin ? w.getBreakLine() : null) ?? at.line);   // the yellow line follows edits made in break mode
   }
 
   /** Call Stack > Show: the line of a procedure call; a caller's line (not the newest) gets the green triangle. */

@@ -45,7 +45,8 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   const doc = root.ownerDocument;
 
   const run: { rc?: RunController } = {};
-  const immediate = createImmediateWindow(layout.immediateHost, () => run.rc?.session ?? null, () => state.project);
+  const immediate = createImmediateWindow(layout.immediateHost, () => run.rc?.session ?? null, () => state.project,
+    { beforeCommand: async () => run.rc?.applyEdits() ?? 'continue' });   // Edit and Continue: edits apply before a command
   let propsWin: PropertiesWindow | undefined;
   let explorer: ProjectExplorer | undefined;
   const actions: IdeActions = {

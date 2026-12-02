@@ -36,10 +36,11 @@ export function editEnabled(state: IdeState | undefined, cmd: EditCommand): bool
   const v = state.activeView;
   const editable = state.mode === 'design';
   if (v.kind === 'code') {
+    const codeEditable = state.mode !== 'run';   // break mode: Edit and Continue
     switch (cmd) {
       case 'copy': return state.codeHasSelection;
-      case 'cut': case 'delete': return editable && state.codeHasSelection;
-      case 'paste': return editable;
+      case 'cut': case 'delete': return codeEditable && state.codeHasSelection;
+      case 'paste': return codeEditable;
       case 'selectAll': return true;
     }
   }
@@ -99,8 +100,9 @@ export function buildMenus(ide: IdeActions, state?: IdeState, o: { breakOnError?
       mk('Exit', 'exit'),
     ] },
     { label: 'Edit', items: [
-      mk('Undo', 'undo', 'Ctrl+Z', () => design() && (state?.activeView.kind === 'code' || (state?.stack.canUndo ?? true))),
-      mk('Redo', 'redo', 'Ctrl+Y', () => design() && (state?.activeView.kind === 'code' || (state?.stack.canRedo ?? true))),
+      // break mode: the code window's own undo (Edit and Continue)
+      mk('Undo', 'undo', 'Ctrl+Z', () => (design() && (state?.activeView.kind === 'code' || (state?.stack.canUndo ?? true))) || (state?.mode === 'break' && state.activeView.kind === 'code')),
+      mk('Redo', 'redo', 'Ctrl+Y', () => (design() && (state?.activeView.kind === 'code' || (state?.stack.canRedo ?? true))) || (state?.mode === 'break' && state.activeView.kind === 'code')),
       sep(),
       mk('Cut', 'cut', 'Ctrl+X', () => editEnabled(state, 'cut')),
       mk('Copy', 'copy', 'Ctrl+C', () => editEnabled(state, 'copy')),

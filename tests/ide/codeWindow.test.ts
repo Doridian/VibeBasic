@@ -226,8 +226,8 @@ test('right-click menu items per mode', async () => {
   await vi.waitFor(() => expect(cw.getSource()).toBe(''));
   ide.setMode('run');
   expect(menu()).toEqual(['Copy', 'Select All']);
-  ide.setMode('break');
-  expect(menu()).toEqual(['Copy', 'Select All']);
+  ide.setMode('break');   // Edit and Continue: the code can be edited, Ask AI... is for design mode
+  expect(menu()).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
 });
 
 test('a breakpoint follows its line when a line is inserted above it', () => {
