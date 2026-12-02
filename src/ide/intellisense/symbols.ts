@@ -240,6 +240,17 @@ export class ProjectIndex {
     return out;
   }
 
+  /** A type or an enum declared anywhere in the project, by name; undefined when there is none. */
+  findDeclared(name: string, kind: 'type' | 'enum'): Sym | undefined {
+    const key = lc(name);
+    const p = this.getProject();
+    for (const m of [...p.forms, ...p.modules]) {
+      const hit = this.module(m.name)?.symbols.find(s => s.kind === kind && lc(s.name) === key);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
   resolveName(moduleName: string, line: number, name: string): Sym | undefined {
     const key = lc(name);
     return this.inScope(moduleName, line).find(s => lc(s.name) === key);
