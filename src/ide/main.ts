@@ -139,7 +139,7 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
     return Object.assign(host, { dispose: () => { InlineFormHost.prototype.dispose.call(host); layer.remove(); } });
   };
   const askAboutError = (fix: ErrorToFix) => {
-    void askAiAboutError(state, backend, fix, { openCode: id => openCodeWindow(state, id, env), end: () => rc.endAndWait() }, doc);
+    void askAiAboutError(state, backend, fix, { openCode: id => openCodeWindow(state, id, env), end: () => rc.endAndWait(), continueAfterFix: () => rc.start(false) }, doc);
   };
   const rc = new RunController(state, hostFactory, id => openCodeWindow(state, id, env), {
     immediate, doc, readFile: p => backend.readBinaryFile(p), onAskAi: askAboutError,

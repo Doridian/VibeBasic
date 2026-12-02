@@ -7,6 +7,7 @@ All notable changes to VibeBasic. Format follows Keep a Changelog.
 A bug hunt in the AI assistant against a new local model (a vision model on vLLM), with ideas taken from VisualVibe.
 
 ### Added
+- **Edit and Continue.** In break mode the code can be edited; F5 or a Step carries on at the same place in the edited code with every variable kept, as in VB6. Edits that cannot continue (the module's declarations, a running block's header, a running procedure renamed or given other parameters) ask to restart or undo the edit. Ask AI on a run-time error now applies its fix and carries on.
 - AI Wizard: **Try the program and fix run-time errors** (on by default). Once the form is made, the program runs out of sight: a number, nothing and nonsense go into each TextBox, and each CommandButton except Close, Exit and Cancel is clicked. A run-time error goes to the AI the way Ask AI on an error does, with the failing line's values, and the fix is applied without a preview. Then the program is tried again, at most three fixes in all, and Edit > Undo takes all of them back at once. A progress dialog with Cancel shows each step. Files and SaveSetting go to a scratch area in memory and databases to SQLite in memory, never to your disk; MsgBox and InputBox are answered at once, and a program that needs the network, a serial port or the printer is not tried further.
 
 ### Fixed

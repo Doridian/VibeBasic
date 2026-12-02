@@ -217,17 +217,21 @@ async function settingsOrSetup(ide: IdeState, backend: Backend, doc: Document): 
 export interface ErrorToFix { itemId: string; error: FixError; vars: { name: string; value: string }[];
   /** The failing line's operands with their values (`Text1.Text = "twelve"`). */ lineValues?: string[] }
 
+/** What Ask AI on an error needs of the IDE: the code window, ending the program, and (optionally) carrying on after the fix. */
+export interface ErrorUi { openCode(itemId: string): CodeWindow; end(): Promise<void>;
+  /** In break mode: applies the edit to the running program (Edit and Continue) and answers the break with continue. */ continueAfterFix?(): Promise<void> }
+
 /**
  * Ask AI on a run-time or compile error (the error dialog's Ask AI, Tools > Ask AI about this error): code mode with
- * the error, the line and the variable values. The program stays in break mode until OK; OK ends it (`end` resolves
- * once it has stopped), applies the fix to the module or form as one undo step and shows the code window at the line.
+ * the error, the line and the variable values. The program stays in break mode until OK. In break mode OK applies the fix and
+ * carries on (`continueAfterFix`, Edit and Continue); otherwise OK ends the program (`end` resolves once it has stopped) and applies the fix to the module or form as one undo step and shows the code window at the line.
  */
 export function askAiAboutError(ide: IdeState, backend: Backend, fix: ErrorToFix,
-  ui: { openCode(itemId: string): CodeWindow; end(): Promise<void> }, doc: Document = document): Promise<void> {
+  ui: ErrorUi, doc: Document = document): Promise<void> {
   return exclusive(ide, () => askAboutErrorNow(ide, backend, fix, ui, doc));
 }
 
-async function askAboutErrorNow(ide: IdeState, backend: Backend, fix: ErrorToFix, ui: { openCode(itemId: string): CodeWindow; end(): Promise<void> }, doc: Document): Promise<void> {
+async function askAboutErrorNow(ide: IdeState, backend: Backend, fix: ErrorToFix, ui: ErrorUi, doc: Document): Promise<void> {
   if (!ide.project.forms.some(f => f.id === fix.itemId) && !ide.project.modules.some(m => m.id === fix.itemId)) return;
   // the IDE comes forward at once (the program's form windows would hide its dialogs), with a dialog until the waiting one is up
   await backend.focusMainWindow?.().catch(() => {});
@@ -239,8 +243,10 @@ async function askAboutErrorNow(ide: IdeState, backend: Backend, fix: ErrorToFix
     win.gotoLine(fix.error.line);   // the cursor marks the failing procedure for the merge
     const first = (() => { try { return buildFixRequest(ide.project, fix.itemId, fix.error, fix.error.compile ? [] : fix.vars, { contextTokens: settings.contextTokens, lineValues: fix.lineValues }); } catch { return null; } })();
     if (!first) { hold.close(); await warn(doc, 'Could not build the request.'); return; }
-    const applied = await runCodeConversation({ ide, backend, settings, doc, hold }, { first, itemId: fix.itemId, codeWin: win, beforeApply: ui.end, mode: 'fix' });
+    const carryOn = ide.mode === 'break' && !!ui.continueAfterFix;   // the program keeps its place and variables
+    const applied = await runCodeConversation({ ide, backend, settings, doc, hold }, { first, itemId: fix.itemId, codeWin: win, beforeApply: carryOn ? undefined : ui.end, mode: 'fix' });
     if (applied) ui.openCode(fix.itemId).gotoLine(fix.error.line);
+    if (applied && carryOn && ide.mode === 'break') await ui.continueAfterFix!();
   } finally { hold.close(); }
 }
 
