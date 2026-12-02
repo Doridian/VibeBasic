@@ -14,8 +14,10 @@ import type { FileDialogRequest } from '../run/commonDialog';
 import { InlineFormHost } from '../run/inlineFormHost';
 import { RunSession } from '../run/session';
 import { messageBox98 } from '../ui98/dialogs';
-import { type ErrorToFix, holdDialog, runCodeConversation } from './askDialog';
+import { type ErrorToFix, type Hold, holdDialog, runCodeConversation } from './askDialog';
 import { buildFixRequest, lineOperands } from './context';
+import { h } from '../ui98/dom';
+import { THINKING_LABELS } from './optionsTab';
 import type { AiSettings } from './settings';
 
 /** How the program did when it was tried. `blocked`: it used something the trial leaves out (network, a database ...). */
@@ -91,7 +93,9 @@ const settle = async (ms: number): Promise<void> => {
 };
 
 /** Runs `project` once in a hidden box and pokes its startup form (see the top of this file). */
-export async function tryProgram(project: Project, base: Backend, doc: Document, o: { signal?: AbortSignal; values?: readonly string[]; pauseMs?: number } = {}): Promise<Trial> {
+/** `onStep`: told what the try does now ("Clicking Calculate"), for the progress dialog. */
+export async function tryProgram(project: Project, base: Backend, doc: Document,
+  o: { signal?: AbortSignal; values?: readonly string[]; pauseMs?: number; onStep?: (text: string) => void } = {}): Promise<Trial> {
   const p = structuredClone(project);
   const pause = o.pauseMs ?? 60;
   const fs = new MemoryFs();
@@ -134,7 +138,9 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
     if (found) return what ? { kind: 'blocked', what } : { kind: 'error', fix: found, where };
     return null;
   };
+  const step = (text: string) => { try { o.onStep?.(text); } catch { /* the dialog is gone */ } };
   try {
+    step('Starting the program');
     try { await session.start(); } catch { /* the error, if any, came through onBreak */ }
     await settle(pause);
     const started = result('when the program started');
@@ -145,6 +151,8 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
     const buttons = form.controls.filter(c => c.type === 'CommandButton' && !CLOSING.test(`${caption(c)} ${c.name}`));
     for (const v of o.values ?? TRY_VALUES) {
       const typed = `with ${JSON.stringify(v)} typed into ${boxes.length ? 'every text box' : 'nothing'}`;
+      const typing = boxes.length ? `Typing ${JSON.stringify(v)} into ${boxes.length === 1 ? 'the text box' : `${boxes.length} text boxes`}` : '';
+      if (typing) step(typing);
       for (const b of boxes) {
         if (ended) return result(typed) ?? { kind: 'ok' };
         try { await session.immediate(`${form.name}.${ref(b)}.Text = "${v}"`); } catch { /* the form is gone */ }
@@ -154,6 +162,7 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
       }
       for (const b of buttons) {
         if (ended) return result(typed) ?? { kind: 'ok' };
+        step(`${typing ? `${typing}, then c` : 'C'}licking ${caption(b) || b.name}`);
         const el = box.querySelector<HTMLElement>(`[data-control-id="${b.id}"]`);
         const target = el?.querySelector<HTMLElement>('button, input') ?? el;
         if (target) target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
@@ -190,28 +199,63 @@ function codeOf(item: { code: string }, line: number): CodeWindow {
 const describe = (t: Extract<Trial, { kind: 'error' }>) =>
   `${t.fix.error.compile ? 'Compile error' : `Run-time error ${t.fix.error.number}`}: ${t.fix.error.description} (${t.where})`;
 
-/** The loop: try, fix, try again; at most `rounds` fixes. A progress dialog with Cancel shows each step. */
+/** "Run-time error 11 (Division by zero) in cmdCalc_Click, line 4": the error and where it is, for the progress log. */
+const errorAt = (t: Extract<Trial, { kind: 'error' }>, item: string) => {
+  const e = t.fix.error;
+  return `${e.compile ? 'Compile error' : `Run-time error ${e.number}`} (${e.description}) in ${item}${e.procName ? `.${e.procName}` : ''}, line ${e.line}`;
+};
+
+const clock = (ms: number) => { const sec = Math.floor(ms / 1000); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+
+/** What the progress dialog shows: the AI and thinking level, what the try does now, a timed log and the time so far. */
+interface Progress extends Hold { step(text: string): void }
+function progressDialog(doc: Document, title: string, info: string, log: readonly string[], t0: number): Progress {
+  const now = h('div', { class: 'ai-try-now', style: 'margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, 'Now: getting ready');
+  const box = h('div', {
+    class: 'ai-try-log', 'aria-live': 'polite',
+    style: 'box-sizing:border-box;height:110px;margin-top:6px;padding:2px 4px;overflow-y:auto;background:#fff;color:#000;'
+      + 'font:12px/14px "Courier New",monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;'
+      + 'box-shadow:inset -1px -1px #fff,inset 1px 1px #808080,inset -2px -2px #dfdfdf,inset 2px 2px #000',
+  }, log.join('\n'));
+  const elapsed = h('div', { class: 'ai-try-elapsed', style: 'margin-top:6px' }, `Time so far: ${clock(Date.now() - t0)}`);
+  const hold = holdDialog(doc, title, [h('div', { class: 'ai-try-info', style: 'margin-top:6px' }, info), now, box, elapsed]);
+  box.scrollTop = box.scrollHeight;
+  const timer = setInterval(() => { elapsed.textContent = `Time so far: ${clock(Date.now() - t0)}`; }, 1000);
+  void hold.result.finally(() => clearInterval(timer));
+  return { ...hold, step: text => { now.textContent = `Now: ${text}`; }, close: () => { clearInterval(timer); hold.close(); } };
+}
+
+/**
+ * The loop: try, fix, try again; at most `rounds` fixes. A progress dialog with Cancel shows the AI it uses, what the try does
+ * now and a timed log of what happened; the AI's own waiting dialog names the error it fixes. `onEvent` gets each log line.
+ */
 export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document,
-  o: { rounds?: number; trial?: typeof tryProgram } = {}): Promise<RunAndFixResult> {
+  o: { rounds?: number; trial?: typeof tryProgram; onEvent?: (text: string) => void } = {}): Promise<RunAndFixResult> {
   const rounds = o.rounds ?? RUN_AND_FIX_ROUNDS;
   const trial = o.trial ?? tryProgram;
   const project = ide.project;
   const before = new Map<string, string>();   // itemId -> its code before the first fix
   const itemOf = (id: string) => project.forms.find(f => f.id === id) ?? project.modules.find(m => m.id === id);
+  const t0 = Date.now();
+  const log: string[] = [];
+  const note = (text: string) => { log.push(`${clock(Date.now() - t0)}  ${text}`); o.onEvent?.(text); };
+  const info = `AI: ${settings.model || '(no model)'}  \u00b7  Thinking: ${THINKING_LABELS[settings.thinking] ?? settings.thinking}  \u00b7  up to ${rounds} fixes`;
   let fixed = 0;
   try {
     for (let round = 0; ; round++) {
-      const hold = holdDialog(doc, round === 0 ? 'Trying the program...' : `Trying the program again (fix ${round} of ${rounds})...`);
+      const title = round === 0 ? 'Trying the program...' : `Trying the program again (after fix ${round} of ${rounds})...`;
+      const hold = progressDialog(doc, title, info, log, t0);
       const stop = new AbortController();
       void hold.result.then(r => { if (r === 'cancel') stop.abort(); });
       let t: Trial;
-      try { t = await trial(project, backend, doc, { signal: stop.signal }); }
+      try { t = await trial(project, backend, doc, { signal: stop.signal, onStep: hold.step }); }
       catch (e) { hold.close(); return { outcome: 'gave up', fixed, detail: e instanceof Error ? e.message : String(e) }; }
       if (hold.cancelled() || t.kind === 'cancel' || ide.project !== project) { hold.close(); return { outcome: 'cancel', fixed }; }
-      if (t.kind === 'ok') { hold.close(); return { outcome: 'ok', fixed }; }
-      if (t.kind === 'blocked') { hold.close(); return { outcome: 'blocked', fixed, detail: t.what }; }
-      if (round >= rounds) { hold.close(); return { outcome: 'still failing', fixed, detail: describe(t) }; }
+      if (t.kind === 'ok') { note('No run-time errors.'); hold.close(); return { outcome: 'ok', fixed }; }
+      if (t.kind === 'blocked') { note(`Stopped: ${t.what} is not used while trying.`); hold.close(); return { outcome: 'blocked', fixed, detail: t.what }; }
       const item = itemOf(t.fix.itemId);
+      note(errorAt(t, item?.name ?? '?'));
+      if (round >= rounds) { note(`Gave up after ${rounds} fixes.`); hold.close(); return { outcome: 'still failing', fixed, detail: describe(t) }; }
       if (!item) { hold.close(); return { outcome: 'gave up', fixed, detail: describe(t) }; }
       if (!before.has(item.id)) before.set(item.id, item.code);
       const first = (() => {
@@ -219,12 +263,17 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
       })();
       if (!first) { hold.close(); return { outcome: 'gave up', fixed, detail: describe(t) }; }
       first[first.length - 1].content += `\n\nThe error happened when the program was tried ${t.where}.`;
+      note(`Asking ${settings.model || 'the AI'} for fix ${round + 1} of ${rounds}...`);
+      hold.step(`waiting for ${settings.model || 'the AI'}`);
+      const errName = t.fix.error.compile ? 'the compile error' : `run-time error ${t.fix.error.number}`;
+      const waitLabel = `Fix ${round + 1} of ${rounds}: asking ${settings.model || 'the AI'} about ${errName}${t.fix.error.procName ? ` in ${t.fix.error.procName}` : ''}...`;
       const auto: NonNullable<Parameters<typeof runCodeConversation>[1]['auto']> = {};
-      try { await runCodeConversation({ ide, backend, settings, doc, hold }, { first, itemId: item.id, codeWin: codeOf(item, t.fix.error.line), mode: 'fix', auto }); }
+      try { await runCodeConversation({ ide, backend, settings, doc, hold }, { first, itemId: item.id, codeWin: codeOf(item, t.fix.error.line), mode: 'fix', auto, waitLabel }); }
       finally { hold.close(); }
       if (auto.outcome === 'cancel') return { outcome: 'cancel', fixed };
-      if (auto.outcome !== 'applied') return { outcome: 'gave up', fixed, detail: auto.message ?? describe(t) };
+      if (auto.outcome !== 'applied') { note(`The AI could not fix it${auto.message ? `: ${auto.message}` : '.'}`); return { outcome: 'gave up', fixed, detail: auto.message ?? describe(t) }; }
       fixed++;
+      note(`Fix ${fixed} applied to ${item.name}.`);
     }
   } finally {
     // one undo step: the code goes back to where it was, then the fixes are applied as one command
@@ -241,11 +290,13 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
 
 /** runAndFix, then a word to the user when there is something to say. */
 export async function runAndFixAndReport(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document): Promise<void> {
-  const r = await runAndFix(ide, backend, settings, doc);
+  const events: string[] = [];
+  const r = await runAndFix(ide, backend, settings, doc, { onEvent: e => events.push(e) });
+  const steps = events.length ? `\n\nWhat happened:\n${events.map(e => `- ${e}`).join('\n')}` : '';
   const fixes = r.fixed === 1 ? 'one run-time error' : `${r.fixed} run-time errors`;
   const undo = r.fixed ? ' (Edit > Undo takes the fixes back)' : '';
   const say = (prompt: string, buttons: number) => messageBox98(doc, { prompt, title: 'AI Wizard', buttons });
-  if (r.outcome === 'ok' && r.fixed) await say(`The program was tried and ${fixes} fixed${undo}.`, 64);
-  else if (r.outcome === 'still failing') await say(`The program was tried and ${r.fixed ? `${fixes} fixed${undo}, but it` : 'it'} still stops:\n\n${r.detail}\n\nRun it (F5) and use Ask AI on the error.`, 48);
-  else if (r.outcome === 'gave up') await say(`The program was tried and stopped with an error the AI could not fix${r.fixed ? ` (${fixes} fixed${undo})` : ''}:\n\n${r.detail ?? ''}`, 48);
+  if (r.outcome === 'ok' && r.fixed) await say(`The program was tried and ${fixes} fixed${undo}.${steps}`, 64);
+  else if (r.outcome === 'still failing') await say(`The program was tried and ${r.fixed ? `${fixes} fixed${undo}, but it` : 'it'} still stops:\n\n${r.detail}\n\nRun it (F5) and use Ask AI on the error.${steps}`, 48);
+  else if (r.outcome === 'gave up') await say(`The program was tried and stopped with an error the AI could not fix${r.fixed ? ` (${fixes} fixed${undo})` : ''}:\n\n${r.detail ?? ''}${steps}`, 48);
 }

@@ -112,3 +112,53 @@ test('tryProgram: MsgBox answered, files in a scratch area, Chr(271) after "12" 
   expect(t.fix.lineValues?.join(', ')).toContain('n = 12');
   expect(document.body.children).toHaveLength(0);   // the hidden box is gone
 });
+
+test('the progress dialog names the AI and thinking level, shows what the try does now, and logs the error and the fix', async () => {
+  const { ide, backend, id } = setup();
+  const seen: { info?: string; now?: string; log?: string; waiting?: string[] } = {};
+  const trials = [{ ...errorTrial() }, { kind: 'ok' } as Trial];
+  (trials[0] as Extract<Trial, { kind: 'error' }>).fix.itemId = id;
+  const trial = vi.fn(async (_p: unknown, _b: unknown, _d: unknown, o?: { onStep?: (t: string) => void }) => {
+    o?.onStep?.('Typing "abc" into 2 text boxes, then clicking Calculate');
+    if (!seen.info) {
+      seen.info = document.querySelector('.ai-try-info')?.textContent ?? '';
+      seen.now = document.querySelector('.ai-try-now')?.textContent ?? '';
+    } else seen.log = document.querySelector('.ai-try-log')?.textContent ?? '';
+    return trials.shift()!;
+  });
+  backend.aiChat.mockImplementation(async () => {
+    await new Promise(r => setTimeout(r, 0));   // the waiting dialog goes up once the request has started
+    seen.waiting = [...document.querySelectorAll('.ai-wait-label')].map(e => e.textContent ?? '');
+    return `\`\`\`vb\n${fixed}\n\`\`\``;
+  });
+  const events: string[] = [];
+  const r = await runAndFix(ide, backend, await loadAiSettings(backend), document, { trial, onEvent: e => events.push(e) });
+  expect(r).toEqual({ outcome: 'ok', fixed: 1 });
+  expect(seen.info).toBe('AI: m  ·  Thinking: Medium  ·  up to 3 fixes');
+  expect(seen.now).toBe('Now: Typing "abc" into 2 text boxes, then clicking Calculate');
+  expect(seen.waiting).toContain('Fix 1 of 3: asking m about run-time error 11 in Form_Load...');
+  expect(events).toEqual([
+    'Run-time error 11 (Division by zero) in Form1.Form_Load, line 3',
+    'Asking m for fix 1 of 3...',
+    'Fix 1 applied to Form1.',
+    'No run-time errors.',
+  ]);
+  // the second try's dialog shows the log so far, with times
+  expect(seen.log).toMatch(/^0:0\d {2}Run-time error 11 \(Division by zero\) in Form1\.Form_Load, line 3\n0:0\d {2}Asking m for fix 1 of 3\.\.\.\n0:0\d {2}Fix 1 applied to Form1\.$/);
+});
+
+test('tryProgram tells what it does now', async () => {
+  const p = newProject();
+  const f = newForm('Form1', 'Private Sub cmdGo_Click()\nEnd Sub');
+  const t = newControl(f, 'TextBox', { left: 0, top: 0 }, null);
+  t.name = 'Text1';
+  const b = newControl(f, 'CommandButton', { left: 0, top: 600 }, null);
+  b.name = 'cmdGo';
+  b.props.Caption = 'Go';
+  f.controls.push(t, b);
+  p.forms = [f];
+  const steps: string[] = [];
+  const r = await tryProgram(p, {} as Backend, document, { pauseMs: 0, onStep: s => steps.push(s) });
+  expect(r.kind).toBe('ok');
+  expect(steps.slice(0, 3)).toEqual(['Starting the program', 'Typing "12" into the text box', 'Typing "12" into the text box, then clicking Go']);
+});

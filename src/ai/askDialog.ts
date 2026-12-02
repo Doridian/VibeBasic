@@ -109,12 +109,13 @@ async function waitForReply(doc: Document, model: string, start: Start, log: Str
 
 /**
  * A modal "Connecting..." dialog with Cancel that covers the time before the first waiting dialog (finding what the server can
- * do, making the form picture), so the IDE cannot be used meanwhile. `close` takes it away; `result` says how it went.
+ * do, making the form picture), so the IDE cannot be used meanwhile. `close` takes it away; `result` says how it went. `extra` goes
+ * below the label (the AI Wizard's run and fix shows its progress there).
  */
 export interface Hold { result: Promise<'cancel' | 'closed'>; cancelled(): boolean; close(): void }
-export function holdDialog(doc: Document, label: string): Hold {
+export function holdDialog(doc: Document, label: string, extra: HTMLElement[] = []): Hold {
   let closing = false, wasCancelled = false;
-  const content = h('div', { style: 'min-width:420px' }, h('div', { class: 'ai-wait-label' }, label));
+  const content = h('div', { style: 'min-width:420px' }, h('div', { class: 'ai-wait-label' }, label), ...extra);
   const result = showDialog98(doc, { title: TITLE, content, buttons: [{ label: 'Cancel', value: 'cancel', cancel: true }] })
     .then((): 'cancel' | 'closed' => { wasCancelled = !closing; return wasCancelled ? 'cancel' : 'closed'; });
   return {
@@ -417,7 +418,9 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
   complaintPicture?: (a: A) => Promise<string | null>;
   /** No preview and no dialogs of its own: a usable proposal is applied at once, anything else ends the conversation.
    *  `outcome` says how it ended (the AI Wizard's run and fix). */
-  auto?: { outcome?: 'applied' | 'cancel' | 'error' | 'not understood'; message?: string } }
+  auto?: { outcome?: 'applied' | 'cancel' | 'error' | 'not understood'; message?: string };
+  /** The waiting dialog's label for the first round instead of "Waiting for <model>..." (the run and fix names the error). */
+  waitLabel?: string }
 
 /**
  * The shared flow: send `first`, check the answer (one retry at most), show the preview, and on Change... send the conversation
@@ -601,7 +604,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   };
 
   const round = async (messages: ChatMessage[], later: boolean, mode: AiLogMode, question: Question = false): Promise<Round<A>> => {
-    const res = await waitForReply(doc, settings.model, send(messages, later, mode), log, undefined, s.hold);
+    const res = await waitForReply(doc, settings.model, send(messages, later, mode), log, later ? undefined : co.waitLabel, s.hold);
     if (res.kind !== 'reply') return res;
     if (ide.project !== project) return { kind: 'cancel' };   // a different project was opened meanwhile
     let reply = res.text, metrics = res.metrics;
@@ -686,7 +689,8 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
  */
 export async function runCodeConversation(s: AiSession, o: { first: ChatMessage[]; itemId: string; codeWin: CodeWindow; beforeApply?: () => Promise<void>; selection?: CodeSelection | null;
   /** The request asks about the code (the answer is shown as text; see questionMode). */ question?: Question; mode?: AiLogMode;
-  /** Applied without a preview (see ConverseOptions.auto). */ auto?: ConverseOptions['auto'] }): Promise<boolean> {
+  /** Applied without a preview (see ConverseOptions.auto). */ auto?: ConverseOptions['auto'];
+  /** See ConverseOptions.waitLabel. */ waitLabel?: string }): Promise<boolean> {
   const { ide, doc } = s;
   const project = ide.project;
   const win = o.codeWin;
@@ -724,7 +728,7 @@ export async function runCodeConversation(s: AiSession, o: { first: ChatMessage[
       [...a.notes, ...a.problems.filter(p => !isSyntaxProblem(p))], metrics, true, a.problems.filter(isSyntaxProblem),
       { explanation: s.request?.explain ? codeExplanation(reply) : undefined, imageWarnings }),
     async a => { await o.beforeApply?.(); win.applyChange(0, win.getSource().length, a.applied.source); },
-    { mode: o.mode ?? 'code', answers: true, question: o.question, auto: o.auto });
+    { mode: o.mode ?? 'code', answers: true, question: o.question, auto: o.auto, waitLabel: o.waitLabel });
 }
 
 /** The most new layout problems one answer is told about. */

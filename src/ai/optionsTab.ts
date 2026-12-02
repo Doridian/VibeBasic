@@ -12,7 +12,7 @@ import { THINKING_LEVELS, MAX_OUTPUT_TOKENS, validMaxTokens, defaultAiSettings, 
 import type { AiModel, FormPicture, ServerKind, Thinking } from './types';
 import type { LanBackend } from './lanTypes';
 
-const THINKING_LABELS: Record<Thinking, string> = { server: 'Server default', low: 'Low (fast)', medium: 'Medium', high: 'High (thorough)', xhigh: 'Extra high (xhigh)' };
+export const THINKING_LABELS: Record<Thinking, string> = { server: 'Server default', low: 'Low (fast)', medium: 'Medium', high: 'High (thorough)', xhigh: 'Extra high (xhigh)' };
 const thinkingOf = (label: string): Thinking => THINKING_LEVELS.find(t => THINKING_LABELS[t] === label) ?? 'medium';
 
 type AiBackend = Pick<Backend, 'loadSettings' | 'saveSettings' | 'aiListModels'> & Partial<Pick<Backend, 'aiChat' | 'kind' | 'aiLanNetworks' | 'aiLanScan'>>;
