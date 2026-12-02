@@ -90,6 +90,12 @@ export function plan(source: string, commandType = 8): { sql: string; withRowid:
 
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Every member a Field answers (lower case). */
+export const FIELD_MEMBERS: readonly string[] = ['value', 'name', 'type', 'size', 'definedsize', 'actualsize', 'originalvalue', 'underlyingvalue',
+  'ordinalposition', 'sourcefield', 'sourcetable', 'dataupdatable'];
+/** Every member a Fields collection answers (lower case). */
+export const FIELDS_MEMBERS: readonly string[] = ['count', 'item', 'refresh', 'append'];
+
 export class FieldObject implements VBObject {
   readonly vbTypeName = 'Field';
   readonly defaultMember = 'Value';
@@ -97,10 +103,7 @@ export class FieldObject implements VBObject {
 
   private get col(): Column { return this.rs.columns[this.index]; }
 
-  hasMember(name: string): boolean {
-    return ['value', 'name', 'type', 'size', 'definedsize', 'actualsize', 'originalvalue', 'underlyingvalue', 'ordinalposition',
-      'sourcefield', 'sourcetable', 'dataupdatable'].includes(name.toLowerCase());
-  }
+  hasMember(name: string): boolean { return FIELD_MEMBERS.includes(name.toLowerCase()); }
 
   getMember(name: string, args: VBValue[]): VBValue {
     if (args.length) throw new VBRuntimeError(450);
@@ -171,6 +174,8 @@ const DAO_METHODS = ['movefirst', 'movelast', 'movenext', 'moveprevious', 'move'
 const ADO_METHODS = ['movefirst', 'movelast', 'movenext', 'moveprevious', 'move', 'addnew', 'update', 'cancelupdate', 'delete',
   'requery', 'close', 'find', 'getrows', 'open', 'clone', 'supports'];
 /** Every member an ADO Recordset answers (lower case): what the AI code check knows about `CreateObject("ADODB.Recordset")`. */
+/** Every member the Data control's DAO Recordset answers (lower case). */
+export const DAO_RECORDSET_MEMBERS: readonly string[] = [...DAO_PROPS, ...DAO_METHODS];
 export const ADO_RECORDSET_MEMBERS: readonly string[] = [...ADO_PROPS, ...ADO_METHODS];
 /** Supports: what every recordset can do, and what an updatable one can do too. */
 const SUPPORTS_READ = 0x100 | 0x200 | 0x2000 | 0x4000 | 0x80000;   // adHoldRecords adMovePrevious adBookmark adApproxPosition adFind

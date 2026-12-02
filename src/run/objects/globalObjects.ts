@@ -8,6 +8,9 @@ import { Empty, coerce, isObject, toStr, type VBValue } from '../../lang/values'
 
 const lc = (s: string): string => s.toLowerCase();
 
+/** Every member Forms, Printers and Controls answer (lower case). */
+export const OBJECT_LIST_MEMBERS: readonly string[] = ['count', 'item'];
+
 /**
  * A read-only list of objects: Count, Item(i) (0-based, as VB6's Controls and Forms) or Item("name"), and For Each.
  * `list` is asked on every use, so the collection is live (a control loaded later, a form unloaded).
@@ -63,6 +66,8 @@ export interface ClipboardApi {
 
 /** vbCFText; the other formats (vbCFBitmap, vbCFRTF ...) are not supported. */
 const CF_TEXT = 1;
+/** Every member Clipboard answers (lower case); GetData and SetData (pictures) give 438, so they are not listed. */
+export const CLIPBOARD_MEMBERS: readonly string[] = ['gettext', 'settext', 'clear', 'getformat'];
 const CLIPBOARD_METHODS = new Set(['gettext', 'settext', 'clear', 'getformat', 'getdata', 'setdata']);
 
 /**

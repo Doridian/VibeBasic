@@ -17,3 +17,6 @@ export const builtin = (name: string): Entry | undefined => BY_NAME.get(name.toL
 export const allBuiltins = (): readonly Entry[] => ALL;
 
 export { allConstants, constantGroup, constantGroupOfProperty, type ConstantGroup } from './constants';
+
+export { objectType, allObjectTypes, globalObject, type ObjectType } from './objects';
+export { controlMembers } from './controls';

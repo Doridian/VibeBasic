@@ -13,6 +13,9 @@ import { def, intArg, type BuiltinCtx } from './util';
 /** Properties (Clear and Raise are methods: `callMethod`). */
 const PROPERTIES = new Set(['number', 'description', 'source', 'helpfile', 'helpcontext', 'lastdllerror']);
 
+/** Every member Err answers (lower case): the properties and the methods Clear and Raise. */
+export const ERR_MEMBERS: readonly string[] = [...PROPERTIES, 'clear', 'raise'];
+
 /** VB's `Err`: Number (default member), Description, Source, Clear, Raise. */
 export class ErrObject implements VBObject {
   readonly vbTypeName = 'ErrObject';

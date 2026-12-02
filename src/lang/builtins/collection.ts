@@ -20,6 +20,9 @@ interface Entry { value: VBValue; key: string | null }
 
 const given = (v: VBValue | undefined): v is VBValue => v !== undefined && !(v instanceof EmptyT);
 
+/** Every member a Collection answers (lower case); `_newenum` is hidden, as in VB6. */
+export const COLLECTION_MEMBERS: readonly string[] = ['item', 'count', 'add', 'remove', '_newenum'];
+
 const PARAMS: Record<string, readonly string[]> = { add: ['Item', 'Key', 'Before', 'After'], item: ['Index'], remove: ['Index'] };
 
 export class VBCollection extends RefContainer implements VBObject {

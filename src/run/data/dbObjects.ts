@@ -38,6 +38,9 @@ export interface AdoHost { connect(path: string): Promise<DbConnection> }
 
 const ROWS_SQL = /^\s*(select|with|values|pragma)\b/i;
 
+/** Every member a DAO Database answers (lower case). */
+export const DATABASE_MEMBERS: readonly string[] = ['name', 'recordsaffected', 'connect', 'updatable', 'version', 'execute', 'openrecordset', 'close'];
+
 export class DatabaseObject implements VBObject {
   readonly vbTypeName = 'Database';
   private affected = 0;
@@ -200,6 +203,14 @@ async function connectionFor(v: VBValue, host: AdoHost): Promise<{ conn: DbConne
 
 // ---------------------------------------------------------------------------------------------------------------
 // Command and Parameters
+
+/** Every member an ADO Parameter answers (lower case). */
+export const PARAMETER_MEMBERS: readonly string[] = ['name', 'type', 'direction', 'size', 'value', 'precision', 'numericscale', 'attributes'];
+/** Every member an ADO Parameters collection answers (lower case). */
+export const PARAMETERS_MEMBERS: readonly string[] = ['count', 'item', 'append', 'delete', 'refresh'];
+/** Every member an ADO Command answers (lower case). */
+export const COMMAND_MEMBERS: readonly string[] = ['activeconnection', 'state', 'parameters', 'commandtext', 'commandtype', 'commandtimeout', 'prepared',
+  'name', 'execute', 'createparameter', 'cancel'];
 
 class ParameterObject implements VBObject {
   readonly vbTypeName = 'Parameter';

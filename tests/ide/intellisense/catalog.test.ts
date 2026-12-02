@@ -3,7 +3,16 @@ import { BUILTINS, CANONICAL_NAMES, CONSTANTS } from '../../../src/lang/builtins
 import { CONTROL_TYPES } from '../../../src/model/controls';
 import type { ControlType } from '../../../src/model/types';
 import { homeGroupIds, unclaimedConstants } from '../../../src/ide/intellisense/catalog/constants';
-import { BUILTIN_TYPES, KEYWORDS, allBuiltins, allConstants, builtin, constantGroup, constantGroupOfProperty, signatureText } from '../../../src/ide/intellisense/catalog';
+import { BUILTIN_TYPES, KEYWORDS, allBuiltins, allConstants, allObjectTypes, builtin, constantGroup, constantGroupOfProperty, controlMembers, globalObject, objectType, signatureText } from '../../../src/ide/intellisense/catalog';
+import { COLLECTION_MEMBERS } from '../../../src/lang/builtins/collection';
+import { ERR_MEMBERS, ErrObject } from '../../../src/lang/builtins/err';
+import { DICTIONARY_MEMBERS, FILE_MEMBERS, FILE_SYSTEM_OBJECT_MEMBERS, FOLDER_MEMBERS, FS_ITEMS_MEMBERS, TEXT_STREAM_MEMBERS, VBDictionary } from '../../../src/lang/builtins/scripting';
+import { APP_MEMBERS, AppObject, PICTURE_MEMBERS, PictureObject, SCREEN_MEMBERS, ScreenObject } from '../../../src/run/objects/appObjects';
+import { CLIPBOARD_MEMBERS, OBJECT_LIST_MEMBERS } from '../../../src/run/objects/globalObjects';
+import { PRINTER_MEMBERS } from '../../../src/run/objects/printerObject';
+import { ADO_RECORDSET_MEMBERS, DAO_RECORDSET_MEMBERS, FIELDS_MEMBERS, FIELD_MEMBERS } from '../../../src/run/data/recordset';
+import { ADO_CONNECTION_MEMBERS, COMMAND_MEMBERS, DATABASE_MEMBERS, PARAMETERS_MEMBERS, PARAMETER_MEMBERS } from '../../../src/run/data/dbObjects';
+import { describeProperty } from '../../../src/ide/propertyInfo';
 
 describe('the catalogue of built-in functions and statements', () => {
   test('every built-in the interpreter has is in the catalogue, with an explanation of at most 100 characters', () => {
@@ -149,5 +158,115 @@ describe('the constant groups', () => {
       }
     }
     expect(n).toBeGreaterThan(5);
+  });
+});
+
+describe('the catalogue of objects and control members', () => {
+  const names = (type: string): string[] => objectType(type)!.members.map(m => m.name.toLowerCase()).filter(n => !n.startsWith('_')).sort();
+  const same = (list: readonly string[]): string[] => list.map(n => n.toLowerCase()).filter(n => !n.startsWith('_')).sort();
+
+  test("each object's catalogued members equal the members its run time implements", () => {
+    const runtime: Record<string, readonly string[]> = {
+      Collection: COLLECTION_MEMBERS, Dictionary: DICTIONARY_MEMBERS, FileSystemObject: FILE_SYSTEM_OBJECT_MEMBERS, File: FILE_MEMBERS,
+      Folder: FOLDER_MEMBERS, Files: FS_ITEMS_MEMBERS, Folders: FS_ITEMS_MEMBERS, TextStream: TEXT_STREAM_MEMBERS,
+      Connection: ADO_CONNECTION_MEMBERS, Recordset: ADO_RECORDSET_MEMBERS, DAORecordset: DAO_RECORDSET_MEMBERS, Database: DATABASE_MEMBERS,
+      Command: COMMAND_MEMBERS, Parameter: PARAMETER_MEMBERS, Parameters: PARAMETERS_MEMBERS, Field: FIELD_MEMBERS, Fields: FIELDS_MEMBERS,
+      ErrObject: ERR_MEMBERS, App: APP_MEMBERS, Screen: SCREEN_MEMBERS, Clipboard: CLIPBOARD_MEMBERS, Printer: PRINTER_MEMBERS,
+      Printers: OBJECT_LIST_MEMBERS, Forms: OBJECT_LIST_MEMBERS, Picture: PICTURE_MEMBERS,
+    };
+    for (const [type, list] of Object.entries(runtime)) expect(names(type), type).toEqual(same(list));
+    // Debug has no object at run time: the parser takes Debug.Print and Debug.Assert
+    expect(names('Debug')).toEqual(['assert', 'print']);
+    expect(allObjectTypes().map(t => t.name).sort()).toEqual([...Object.keys(runtime), 'Debug'].sort());
+  });
+
+  test('the member lists the run time exports are the members its objects answer', () => {
+    const app = new AppObject({ title: 'T', path: '', exeName: 'x' });
+    for (const n of APP_MEMBERS) expect(app.hasMember(n), n).toBe(true);
+    expect(app.hasMember('nothere')).toBe(false);
+    const screen = new ScreenObject();
+    for (const n of SCREEN_MEMBERS) expect(screen.hasMember(n), n).toBe(true);
+    const err = new ErrObject();
+    for (const n of ERR_MEMBERS) expect(err.hasMember(n) || ['clear', 'raise'].includes(n), n).toBe(true);
+    for (const n of PICTURE_MEMBERS) expect(new PictureObject(null).hasMember(n), n).toBe(true);
+    const dict = new VBDictionary();
+    for (const n of ['item', 'count', 'comparemode', 'key']) expect(dict.hasMember(n), n).toBe(true);
+    for (const n of FIELD_MEMBERS) expect(n.length).toBeGreaterThan(0);
+  });
+
+  test('every control type\'s run-time properties, methods and events have an explanation', () => {
+    for (const [type, def] of Object.entries(CONTROL_TYPES)) {
+      const members = controlMembers(type as ControlType);
+      for (const p of def.props.filter(p => p.runtime !== 'none')) {
+        const e = members.find(m => m.kind === 'property' && m.name === p.name);
+        expect(e, `${type}.${p.name}`).toBeDefined();
+        expect(e!.info.length, `${type}.${p.name}`).toBeGreaterThan(0);
+        expect(describeProperty(p.name).length, `${p.name}: ${e!.info}`).toBeLessThanOrEqual(130);
+      }
+      expect(members.filter(m => m.kind === 'method').map(m => m.name), type).toEqual(def.methods.map(m => m.name));
+      expect(members.filter(m => m.kind === 'event').map(m => m.name), type).toEqual(def.events.map(m => m.name));
+      for (const e of members) {
+        expect(e.info.length, `${type}.${e.name}`).toBeGreaterThan(0);
+        if (e.kind !== 'property') expect(e.info.length, `${type}.${e.name}: ${e.info}`).toBeLessThanOrEqual(100);
+        for (const p of e.signature ?? []) if (p.constants) expect(constantGroup(p.constants), `${type}.${e.name}.${p.name}`).toBeDefined();
+      }
+    }
+    const show = controlMembers('Form').find(m => m.name === 'Show')!;
+    expect(signatureText(show)).toBe('Show([Modal], [OwnerForm])');
+    expect(show.signature![0].constants).toBe('form-show');
+    expect(signatureText(controlMembers('TextBox').find(m => m.name === 'KeyDown')!)).toBe('KeyDown(KeyCode As Integer, Shift As Integer)');
+    expect(controlMembers('Form').find(m => m.name === 'Move')!.signature!.map(p => p.name)).toEqual(['Left', 'Top', 'Width', 'Height']);
+  });
+
+  test("every explanation of an object member is at most 100 characters, and each parameter group and type exists", () => {
+    const plain = new Set(['String', 'Long', 'Single', 'Boolean', 'Date', 'Variant', 'Integer']);
+    for (const t of allObjectTypes()) {
+      expect(t.info.length, t.name).toBeLessThanOrEqual(100);
+      if (t.defaultMember) expect(t.members.some(m => m.name === t.defaultMember), `${t.name} default`).toBe(true);
+      for (const m of t.members) {
+        expect(m.info.length, `${t.name}.${m.name}`).toBeGreaterThan(0);
+        expect(m.info.length, `${t.name}.${m.name}: ${m.info}`).toBeLessThanOrEqual(100);
+        if (m.returns) expect(plain.has(m.returns) || objectType(m.returns), `${t.name}.${m.name} returns ${m.returns}`).toBeTruthy();
+        for (const p of m.signature ?? []) if (p.constants) expect(constantGroup(p.constants), `${t.name}.${m.name}.${p.name}`).toBeDefined();
+      }
+    }
+  });
+
+  test("Recordset.Fields returns Fields and Fields' default member returns Field", () => {
+    const rs = objectType('Recordset')!;
+    expect(rs.members.find(m => m.name === 'Fields')!.returns).toBe('Fields');
+    expect(objectType('DAORecordset')!.members.find(m => m.name === 'Fields')!.returns).toBe('Fields');
+    const fields = objectType('Fields')!;
+    expect(fields.defaultMember).toBe('Item');
+    expect(fields.members.find(m => m.name === fields.defaultMember)!.returns).toBe('Field');
+    expect(objectType('Field')!.defaultMember).toBe('Value');
+    expect(objectType('Parameters')!.members.find(m => m.name === 'Item')!.returns).toBe('Parameter');
+    expect(objectType('FileSystemObject')!.members.find(m => m.name === 'GetFile')!.returns).toBe('File');
+    expect(objectType('Folder')!.members.find(m => m.name === 'Files')!.returns).toBe('Files');
+    expect(objectType('Files')!.members.find(m => m.name === 'Item')!.returns).toBe('File');
+  });
+
+  test("the Data control's Recordset is the DAO one; an Adodc's and an ADODB.Recordset's are ADO", () => {
+    expect(controlMembers('Data').find(e => e.name === 'Recordset')?.returns).toBe('DAORecordset');
+    expect(controlMembers('Data').find(e => e.name === 'Database')?.returns).toBe('Database');
+    expect(controlMembers('Adodc').find(e => e.name === 'Recordset')?.returns).toBe('Recordset');
+    expect(objectType('ADODB.Recordset')).toBe(objectType('Recordset'));
+    expect(objectType('Recordset')!.members.some(m => m.name === 'Open')).toBe(true);
+    expect(objectType('DAORecordset')!.members.some(m => m.name === 'Open')).toBe(false);
+    expect(objectType('DAORecordset')!.members.some(m => m.name === 'FindFirst')).toBe(true);
+    expect(controlMembers('PictureBox').find(e => e.name === 'Picture')?.returns).toBe('Picture');
+  });
+
+  test('names code uses find the types: aliases and the global objects', () => {
+    expect(objectType('Scripting.Dictionary')).toBe(objectType('dictionary'));
+    expect(objectType('Scripting.FileSystemObject')?.name).toBe('FileSystemObject');
+    expect(objectType('Nothing')).toBeUndefined();
+    expect(globalObject('Err')).toBe('ErrObject');
+    expect(globalObject('APP')).toBe('App');
+    expect(globalObject('x')).toBeUndefined();
+    for (const g of ['err', 'app', 'screen', 'clipboard', 'printer', 'printers', 'forms', 'debug']) expect(objectType(globalObject(g)!), g).toBeDefined();
+    expect(builtin('Err')!.returns).toBe('ErrObject');
+    expect(builtin('LoadPicture')!.returns).toBe('Picture');
+    expect(objectType('Picture')).toBeDefined();
   });
 });

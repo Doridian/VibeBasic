@@ -24,6 +24,9 @@ const argc = (args: VBValue[], min: number, max: number): void => { if (args.len
 // ---------------------------------------------------------------------------------------------------------------
 // Dictionary
 
+/** Every member a Dictionary answers (lower case): the IntelliSense catalogue is tested equal to it. */
+export const DICTIONARY_MEMBERS: readonly string[] = ['item', 'count', 'comparemode', 'key', 'add', 'exists', 'remove', 'removeall', 'keys', 'items'];
+
 const DICT_PARAMS: Record<string, readonly string[]> = { add: ['Key', 'Item'], exists: ['Key'], remove: ['Key'], item: ['Key'], key: ['Key'] };
 
 /** A Dictionary: its items and object keys are counted references (they leave with Remove, RemoveAll, or the Dictionary). */
@@ -193,6 +196,23 @@ function io(ctx: BuiltinCtx): FileIO {
   if (!ctx.files) throw new VBRuntimeError(68);
   return ctx.files;
 }
+
+/** Every member of a Files or SubFolders collection (lower case). */
+export const FS_ITEMS_MEMBERS: readonly string[] = ['count', 'item'];
+/** The members a File and a Folder share (lower case); `files`, `subfolders` and `isrootfolder` are the Folder's alone. */
+const FS_ENTRY_MEMBERS = ['name', 'path', 'parentfolder', 'datelastmodified', 'datecreated', 'datelastaccessed', 'attributes', 'size',
+  'shortname', 'shortpath', 'type'];
+/** Every member a File answers (lower case). */
+export const FILE_MEMBERS: readonly string[] = [...FS_ENTRY_MEMBERS, 'delete', 'copy', 'move', 'openastextstream'];
+/** Every member a Folder answers (lower case). */
+export const FOLDER_MEMBERS: readonly string[] = [...FS_ENTRY_MEMBERS, 'files', 'subfolders', 'isrootfolder', 'delete', 'createtextfile'];
+/** Every member a TextStream answers (lower case). */
+export const TEXT_STREAM_MEMBERS: readonly string[] = ['atendofstream', 'atendofline', 'line', 'column', 'readline', 'skipline', 'readall', 'read',
+  'skip', 'write', 'writeline', 'writeblanklines', 'close'];
+/** Every member a FileSystemObject answers (lower case). */
+export const FILE_SYSTEM_OBJECT_MEMBERS: readonly string[] = ['fileexists', 'folderexists', 'getfile', 'getfolder', 'createtextfile', 'opentextfile',
+  'deletefile', 'deletefolder', 'createfolder', 'copyfile', 'movefile', 'getparentfoldername', 'getfilename', 'getbasename', 'getextensionname',
+  'buildpath', 'getabsolutepathname', 'gettempname'];
 
 /** A Files or SubFolders collection: Count, Item(name), For Each. */
 class FsItems implements VBObject {

@@ -41,6 +41,10 @@ const READ_ONLY = new Set(['page', 'devicename', 'drivername', 'port', 'twipsper
 const METHODS = new Set(['newpage', 'enddoc', 'killdoc', 'paintpicture', 'textwidth', 'textheight', 'scalex', 'scaley', 'scale']);
 const FUNCTIONS = new Set(['textwidth', 'textheight', 'scalex', 'scaley']);
 
+/** Every member Printer answers (lower case); Print, PSet, Line and Circle are the drawing statements it takes (`graphics`). */
+export const PRINTER_MEMBERS: readonly string[] = ['font', ...Object.keys(FONT_PARTS), ...Object.keys(SURFACE_PROPS), ...Object.keys(PEN_PROPS),
+  ...Object.keys(STORED), ...READ_ONLY, ...METHODS, 'orientation', 'papersize', 'copies', 'width', 'height', 'print', 'pset', 'line', 'circle'];
+
 export class PrinterObject implements VBObject {
   readonly vbTypeName = 'Printer';
   /** The state DrawSurface reads (BackColor: the paper). */

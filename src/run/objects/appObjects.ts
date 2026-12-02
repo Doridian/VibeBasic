@@ -26,6 +26,14 @@ export class PictureObject implements VBObject, HasPictureRef {
   callMethod(): VBValue { throw new VBRuntimeError(438); }
 }
 
+/** Every member a Picture answers (lower case). */
+export const PICTURE_MEMBERS: readonly string[] = ['handle'];
+/** Every member App answers (lower case). */
+export const APP_MEMBERS: readonly string[] = ['title', 'path', 'exename', 'previnstance', 'major', 'minor', 'revision', 'comments', 'companyname',
+  'filedescription', 'legalcopyright', 'legaltrademarks', 'productname', 'logevent'];
+/** Every member Screen answers (lower case). */
+export const SCREEN_MEMBERS: readonly string[] = ['width', 'height', 'mousepointer', 'mouseicon', 'activeform', 'activecontrol'];
+
 /** A tiny read/write property bag; names are case-insensitive, `readOnly` ones give 383. */
 abstract class PropObject implements VBObject {
   abstract readonly vbTypeName: string;
