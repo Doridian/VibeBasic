@@ -1,7 +1,8 @@
 import { BUILTINS, CONSTANTS } from '../../src/lang/builtins';
 import { formatValue, generalDateText } from '../../src/lang/builtins/format';
 import { Empty, Nothing, Null, VBArray, dateFrom, type VBValue } from '../../src/lang/values';
-import { TestHost } from './testHost';
+import { TestHost, TEST_OPTIONS } from './testHost';
+import { Program } from '../../src/lang/interp/program';
 
 const testCtx = { host: new TestHost(), locale: 'en-US' };
 const call = (n: string, ...a: VBValue[]) => BUILTINS.get(n.toLowerCase())!.fn(a, testCtx);
@@ -648,4 +649,32 @@ test('Format: an empty section uses the positive one', () => {
   expect(fmt(-5, '0;;zero')).toBe('-5');
   expect(fmt(0, '0.0;(0.0);')).toBe('0.0');
   expect(fmt(-5, '0;(0);zero')).toBe('(5)');
+});
+
+test('the VB6 constants of enum-valued properties are in the interpreter, with VB6 values', () => {
+  const k = (n: string) => CONSTANTS.get(n.toLowerCase());
+  // WindowState, BorderStyle (form, control, Shape line), Alignment, StartUpPosition
+  expect([k('vbNormal'), k('vbMinimized'), k('vbMaximized')]).toEqual([0, 1, 2]);
+  expect([k('vbBSNone'), k('vbFixedSingle'), k('vbSizable'), k('vbFixedDialog'), k('vbFixedToolWindow'), k('vbSizableToolWindow')]).toEqual([0, 1, 2, 3, 4, 5]);
+  expect([k('vbBSTransparent'), k('vbBSSolid'), k('vbBSDash'), k('vbBSDot'), k('vbBSDashDot'), k('vbBSDashDotDot'), k('vbBSInsideSolid')]).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  expect([k('vbLeftJustify'), k('vbRightJustify'), k('vbCenter')]).toEqual([0, 1, 2]);
+  expect([k('vbStartUpManual'), k('vbStartUpOwner'), k('vbStartUpScreen'), k('vbStartUpWindowsDefault')]).toEqual([0, 1, 2, 3]);
+  // ListBox, Menu, TextBox, Shape, ComboBox, CommandButton, Slider, Common Controls
+  expect([k('vbMultiSelectNone'), k('vbMultiSelectSimple'), k('vbMultiSelectExtended')]).toEqual([0, 1, 2]);
+  expect([k('vbNegotiateNone'), k('vbNegotiateLeft'), k('vbNegotiateMiddle'), k('vbNegotiateRight')]).toEqual([0, 1, 2, 3]);
+  expect([k('vbSBNone'), k('vbHorizontal'), k('vbVertical'), k('vbBoth')]).toEqual([0, 1, 2, 3]);
+  expect([k('vbShapeRectangle'), k('vbShapeSquare'), k('vbShapeOval'), k('vbShapeCircle'), k('vbShapeRoundedRectangle'), k('vbShapeRoundedSquare')]).toEqual([0, 1, 2, 3, 4, 5]);
+  expect([k('vbComboDropdown'), k('vbComboSimple'), k('vbComboDropdownList'), k('vbButtonStandard'), k('vbButtonGraphical')]).toEqual([0, 1, 2, 0, 1]);
+  expect([k('sldBottomRight'), k('sldTopLeft'), k('sldBoth'), k('sldNoTicks')]).toEqual([0, 1, 2, 3]);
+  expect([k('ccFlat'), k('cc3D'), k('ccNone'), k('ccFixedSingle'), k('ccOrientationHorizontal'), k('ccOrientationVertical'), k('ccScrollingStandard'), k('ccScrollingSmooth')])
+    .toEqual([0, 1, 0, 1, 0, 1, 0, 1]);
+  // existing values are untouched
+  expect([k('vbReadOnly'), k('vbDirectory'), k('vbSolid'), k('vbTextCompare')]).toEqual([1, 16, 0, 1]);
+});
+
+test('a program can use the new constants', async () => {
+  const host = new TestHost();
+  const prog = new Program([{ name: 'Module1', kind: 'module', source: 'Sub Main()\n  Debug.Print vbMaximized\n  Debug.Print vbCenter\n  Debug.Print vbSizableToolWindow\nEnd Sub' }], host, TEST_OPTIONS);
+  await prog.runEvent('Module1', 'Main');
+  expect(host.lines().map(l => l.trim())).toEqual(['2', '2', '5']);
 });

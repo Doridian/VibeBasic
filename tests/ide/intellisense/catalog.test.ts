@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { BUILTINS } from '../../../src/lang/builtins';
+import { BUILTINS, CANONICAL_NAMES, CONSTANTS } from '../../../src/lang/builtins';
+import { CONTROL_TYPES } from '../../../src/model/controls';
+import type { ControlType } from '../../../src/model/types';
+import { allConstants, constantGroup, constantGroupOfProperty } from '../../../src/ide/intellisense/catalog';
+import { homeGroupIds, unclaimedConstants } from '../../../src/ide/intellisense/catalog/constants';
 import { BUILTIN_TYPES, KEYWORDS, allBuiltins, builtin, signatureText } from '../../../src/ide/intellisense/catalog';
 
 describe('the catalogue of built-in functions and statements', () => {
@@ -72,5 +76,72 @@ describe('the catalogue of built-in functions and statements', () => {
     for (const w of ['If', 'Then', 'Dim', 'ByVal', 'Preserve', 'WithEvents', 'Nothing']) expect(KEYWORDS.some(k => k.name === w), w).toBe(true);
     expect(KEYWORDS.some(k => /^(declare|lib|alias)$/i.test(k.name))).toBe(false);
     expect(BUILTIN_TYPES.map(t => t.name)).toEqual(['Boolean', 'Byte', 'Integer', 'Long', 'Single', 'Double', 'Currency', 'Decimal', 'Date', 'String', 'Variant', 'Object']);
+  });
+});
+
+describe('the constant groups', () => {
+  test('every interpreter constant is in exactly one group, with its value and an explanation', () => {
+    expect(unclaimedConstants()).toEqual([]);
+    const seen = new Set<string>();
+    for (const id of homeGroupIds()) {
+      for (const c of constantGroup(id)!.constants) {
+        const key = c.name.toLowerCase();
+        expect(seen.has(key), `${c.name} is in two groups`).toBe(false);
+        seen.add(key);
+        expect(CANONICAL_NAMES.get(key), key).toBe(c.name);
+        expect(c.kind).toBe('constant');
+        expect(c.value, c.name).toBeDefined();
+        expect(c.info.length, `${c.name}: ${c.info}`).toBeGreaterThan(0);
+        expect(c.info.length, `${c.name}: ${c.info}`).toBeLessThanOrEqual(100);
+      }
+    }
+    expect([...seen].sort()).toEqual([...CONSTANTS.keys()].sort());
+    expect(allConstants().length).toBe(CONSTANTS.size);
+    expect(constantGroup('msgbox-buttons')!.constants.find(c => c.name === 'vbYesNo')!.value).toBe('4');
+    expect(constantGroup('text-chars')!.constants.find(c => c.name === 'vbCrLf')!.value).toBe('Chr(13) & Chr(10)');
+    expect(constantGroup('key-code')!.constants.find(c => c.name === 'vbKeyA')!.info).toBe('The key code of A');
+  });
+
+  test('every enum-valued property has a group whose constants match its enumValues values', () => {
+    let count = 0;
+    for (const [type, def] of Object.entries(CONTROL_TYPES)) {
+      for (const p of def.props) {
+        if (!p.enumValues) continue;
+        const id = constantGroupOfProperty(type as ControlType, p.name);
+        expect(id, `${type}.${p.name}`).toBeDefined();
+        const g = constantGroup(id!)!;
+        expect(g, id).toBeDefined();
+        expect(g.constants.map(c => Number(c.value)), `${type}.${p.name}`).toEqual(p.enumValues.map(e => e.value));
+        for (const c of g.constants) {
+          expect(c.info.length, `${c.name}`).toBeGreaterThan(0);
+          expect(c.info.length, `${c.name}: ${c.info}`).toBeLessThanOrEqual(100);
+          // a name must be one the interpreter accepts, with the value shown
+          if (!/^-?\d+$/.test(c.name)) expect(String(CONSTANTS.get(c.name.toLowerCase())), c.name).toBe(c.value);
+        }
+        count++;
+      }
+    }
+    expect(count).toBeGreaterThan(300);
+    expect(constantGroupOfProperty('Form', 'windowstate')).toBe('prop:Form.WindowState');
+    expect(constantGroup('prop:Form.WindowState')!.constants.map(c => c.name)).toEqual(['vbNormal', 'vbMinimized', 'vbMaximized']);
+    expect(constantGroup(constantGroupOfProperty('Form', 'BorderStyle')!)!.constants.map(c => c.name))
+      .toEqual(['vbBSNone', 'vbFixedSingle', 'vbSizable', 'vbFixedDialog', 'vbFixedToolWindow', 'vbSizableToolWindow']);
+    expect(constantGroupOfProperty('Label', 'Alignment')).toBe('alignment');
+    expect(constantGroupOfProperty('Form', 'Caption')).toBeUndefined();
+    // a value VB6 names nothing for is its number with the label of the Properties window
+    const back = constantGroup(constantGroupOfProperty('Label', 'BackStyle')!)!.constants;
+    expect(back.map(c => [c.name, c.info])).toEqual([['0', 'Transparent'], ['1', 'Opaque']]);
+  });
+
+  test("the built-ins' constant parameters name existing groups", () => {
+    let n = 0;
+    for (const e of allBuiltins()) {
+      for (const p of e.signature ?? []) {
+        if (!p.constants) continue;
+        expect(constantGroup(p.constants), `${e.name}.${p.name}`).toBeDefined();
+        n++;
+      }
+    }
+    expect(n).toBeGreaterThan(5);
   });
 });

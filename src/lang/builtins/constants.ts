@@ -85,6 +85,27 @@ group({
   vbDropEffectNone: 0, vbDropEffectCopy: 1, vbDropEffectMove: 2, vbDropEffectScroll: -2147483648,
 });
 
+// Properties with named VB6 values: Form.WindowState / BorderStyle / StartUpPosition, Shape.BorderStyle, Alignment, ListBox.MultiSelect,
+// Menu.NegotiatePosition, TextBox.ScrollBars, Shape.Shape, ComboBox / CommandButton Style (vbNormal is the file attribute above, also 0)
+group({
+  vbMinimized: 1, vbMaximized: 2,
+  vbBSNone: 0, vbFixedSingle: 1, vbSizable: 2, vbFixedDialog: 3, vbFixedToolWindow: 4, vbSizableToolWindow: 5,
+  vbBSTransparent: 0, vbBSSolid: 1, vbBSDash: 2, vbBSDot: 3, vbBSDashDot: 4, vbBSDashDotDot: 5, vbBSInsideSolid: 6,
+  vbStartUpManual: 0, vbStartUpOwner: 1, vbStartUpScreen: 2, vbStartUpWindowsDefault: 3,
+  vbLeftJustify: 0, vbRightJustify: 1, vbCenter: 2,
+  vbMultiSelectNone: 0, vbMultiSelectSimple: 1, vbMultiSelectExtended: 2,
+  vbNegotiateNone: 0, vbNegotiateLeft: 1, vbNegotiateMiddle: 2, vbNegotiateRight: 3,
+  vbSBNone: 0, vbHorizontal: 1, vbVertical: 2, vbBoth: 3,
+  vbShapeRectangle: 0, vbShapeSquare: 1, vbShapeOval: 2, vbShapeCircle: 3, vbShapeRoundedRectangle: 4, vbShapeRoundedSquare: 5,
+  vbComboDropdown: 0, vbComboSimple: 1, vbComboDropdownList: 2, vbButtonStandard: 0, vbButtonGraphical: 1,
+});
+
+// Windows Common Controls (MSCOMCTL.OCX): Appearance, BorderStyle, Orientation, Scrolling; Slider.TickStyle
+group({
+  ccFlat: 0, cc3D: 1, ccNone: 0, ccFixedSingle: 1, ccOrientationHorizontal: 0, ccOrientationVertical: 1, ccScrollingStandard: 0, ccScrollingSmooth: 1,
+  sldBottomRight: 0, sldTopLeft: 1, sldBoth: 2, sldNoTicks: 3,
+});
+
 // Misc
 group({ vbTrue: -1, vbFalse: 0, vbUseDefault: -2, vbObjectError: -2147221504 });   // vbTrue/vbFalse/vbUseDefault: Tristate
 

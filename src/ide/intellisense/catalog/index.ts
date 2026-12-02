@@ -15,3 +15,5 @@ for (const e of ALL) if (!BY_NAME.has(e.name.toLowerCase())) BY_NAME.set(e.name.
 export const builtin = (name: string): Entry | undefined => BY_NAME.get(name.toLowerCase());
 
 export const allBuiltins = (): readonly Entry[] => ALL;
+
+export { allConstants, constantGroup, constantGroupOfProperty, type ConstantGroup } from './constants';
