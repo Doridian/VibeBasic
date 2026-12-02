@@ -427,7 +427,7 @@ function commitStopped(rt: Runtime, p: StoppedPlan): void {
   for (const k of Object.keys(target)) if (!(k in np)) delete target[k];
   Object.assign(live, { ...np, body: live.body });
   if (p.jump === 'end') rt.nextJump = { frame, end: p.list };
-  else if (p.jump) rt.nextJump = { frame, stmt: p.jump };
+  else if (p.jump) rt.nextJump = { frame, stmt: rt.skipStepAt = p.jump };
   frame.line = p.line;
 }
 

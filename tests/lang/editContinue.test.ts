@@ -159,6 +159,21 @@ test('an error stop, the line fixed, continue runs the fixed line with the local
   expect(host.lines()).toEqual(['[Error 11 at Module1:4] Division by zero', ' 5 ', 'end']);
 });
 
+for (const mode of ['over', 'into'] as const) {
+  test(`Step ${mode === 'over' ? 'Over' : 'Into'} after fixing the error line runs the fixed line`, async () => {
+    const old = src('Sub Main()', '  a = 5', '  b = 0', '  Debug.Print a / b', '  Debug.Print "end"', 'End Sub');
+    const stops: string[] = [];
+    let out: TestHost;
+    const { host } = await debugRun(mod1(old), (p, n) => {
+      stops.push(`${p.debug.context()!.line} ${out.lines().length}`);
+      if (n === 1) { p.applyEdits(mod1(old.replace('a / b', 'a / 1'))); p.step(mode); }
+    }, (_p, h) => { out = h; h.errorChoice = 'debug'; });
+    // the second stop is on the line after the fixed one, which has run (error line + its output)
+    expect(stops).toEqual(['4 1', '5 2']);
+    expect(host.lines()).toEqual(['[Error 11 at Module1:4] Division by zero', ' 5 ', 'end']);
+  });
+}
+
 const LOOP = src('Sub Main()', '  For i = 1 To 3', '    Debug.Print i', '  Next', '  Debug.Print "done"', 'End Sub');
 
 test('an edit inside a running For loop keeps the counter', async () => {

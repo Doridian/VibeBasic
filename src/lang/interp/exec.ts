@@ -194,7 +194,7 @@ function atBoundary(f: Frame, line: number): boolean {
  * The slow part of a boundary, when `atBoundary` returned true. `stoppable`
  * is false for statements a step never stops at (Dim, Const, labels).
  */
-function* boundary(f: Frame, stoppable = true): Gen<void> {
+function* boundary(f: Frame, stoppable = true, s?: Stmt): Gen<void> {
   const rt = f.run.rt;
   if (rt.stopping) throw END;
   if (rt.stmtCount >= rt.sliceSize && rt.sliceDue()) {
@@ -213,7 +213,12 @@ function* boundary(f: Frame, stoppable = true): Gen<void> {
   if (f.run.immediate) return;
   // Break When Value Is True / Changes watches (only while there are some)
   if (stoppable && rt.watchHook !== null && (yield* rt.watchHook(f))) rt.pauseRequested = true;
-  if (rt.pauseRequested || (stoppable && rt.callDepth <= rt.stepDepth)) yield* pauseHere(f);
+  if (rt.pauseRequested) yield* pauseHere(f);
+  else if (stoppable && rt.callDepth <= rt.stepDepth) {
+    // a step after an edit that jumped to `s` runs it (once), as a step runs the statement it is on
+    if (s !== undefined && rt.skipStepAt === s) rt.skipStepAt = undefined;
+    else yield* pauseHere(f);
+  }
 }
 
 const notStoppable = (s: Stmt) => s.kind === 'dim' || s.kind === 'const' || s.kind === 'label';
@@ -222,7 +227,7 @@ const notStoppable = (s: Stmt) => s.kind === 'dim' || s.kind === 'const' || s.ki
 export function* execStmt(f: Frame, s: Stmt): Gen<Completion> {
   if (atBoundary(f, s.line)) {
     try {
-      yield* boundary(f, !notStoppable(s));
+      yield* boundary(f, !notStoppable(s), s);
     } catch (e) {
       if (e instanceof Unwind) return e.completion;   // Set Next Statement chosen in a break here
       throw e;
@@ -406,6 +411,7 @@ export function* enterBreak(f: Frame, reason: 'error' | 'pause', error?: VBRunti
   const rt = f.run.rt;
   if (f.run.immediate) return;
   rt.pauseRequested = false; // this break answers a pending pause request too
+  rt.skipStepAt = undefined;
   rt.stopDebugging(); // a step or Run To Cursor ends at any break
   rt.state = 'break';
   rt.breakFrame = f;

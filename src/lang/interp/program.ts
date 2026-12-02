@@ -92,6 +92,8 @@ export class Runtime {
    * (`end`, no `stmt`) the end of that running list.
    */
   nextJump?: { frame: Frame; stmt?: Stmt; end?: Stmt[] };
+  /** Edit and Continue: the statement an edit jumped to; a step does not stop before it once (it runs it). */
+  skipStepAt?: Stmt;
   /** Runs currently waiting in a time slice (`nextTick`); events arriving meanwhile are queued. */
   slicing = 0;
   /** Events that arrived during a time slice, started at the next event pump or when the run finishes. */
