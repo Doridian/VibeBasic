@@ -816,6 +816,16 @@ async function shownTexts(rt: Rt, p: Project): Promise<string[]> {
 
 export const WIZARD_TASKS: Task[] = [
   {
+    // a form change on a program with a run-time bug in its code (100 / Val("") is error 11): the wizard's run and fix
+    // (LIVE_RUN_AND_FIX=1) must find the error when "" is typed in and get the AI to fix it
+    id: 'w-fix-seeded', category: 'wizard', title: 'AI Wizard run and fix: division by zero already in the code',
+    project: () => project([mkForm('Form1',
+      'Private Sub Command1_Click()\r\n    Label1.Caption = "Each: " & Format(100 / Val(Text1.Text), "0.00")\r\nEnd Sub\r\n',
+      [['TextBox', 'Text1', { Top: 600 }], ['CommandButton', 'Command1', { Top: 1200 }], ['Label', 'Label1', { Top: 1800, Width: 2400 }]])]),
+    steps: [{ item: 'Form1', view: 'designer', prompt: 'Add a label named lblTitle with the caption "Divide 100" at the top of the form, above Text1, and give Command1 the caption "Divide". Change only the form, not the code.' }],
+    check: (rt, p) => smoke(rt, p),
+  },
+  {
     id: 'w-tip', category: 'wizard', title: 'AI Wizard: tip calculator (default choices)',
     project: () => project([newForm('Form1')]),
     steps: [{ item: 'Form1', view: 'designer', prompt: wizard('Tip calculator') }],

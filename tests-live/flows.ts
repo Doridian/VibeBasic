@@ -28,6 +28,8 @@ export interface StepRecord {
   before: string; after: string;
   lost: string[]; undo: 'ok' | 'failed' | 'n/a'; undoDetail?: string;
   layoutNew?: string[];
+  /** The AI Wizard's run and fix after the form was applied (LIVE_RUN_AND_FIX=1, wizard tasks). */
+  runAndFix?: { outcome: string; fixed: number; detail?: string; seconds: number };
   logStatuses: string[];
   seconds: number;
 }
@@ -102,11 +104,11 @@ function recordingBackend(reqs: ReqRecord[]): Backend {
  *  server, no pictures ...) must not leak from one task into the next. */
 async function fresh() {
   vi.resetModules();
-  const [ask, ideState, codeWindow, runController, cm, aiLog] = await Promise.all([
+  const [ask, ideState, codeWindow, runController, cm, aiLog, runAndFix] = await Promise.all([
     import('../src/ai/askDialog'), import('../src/ide/ideState'), import('../src/ide/codeWindow'), import('../src/ide/runController'),
-    import('@codemirror/commands'), import('../src/ai/aiLog'),
+    import('@codemirror/commands'), import('../src/ai/aiLog'), import('../src/ai/runAndFix'),
   ]);
-  return { ask, ideState, codeWindow, runController, cm, aiLog };
+  return { ask, ideState, codeWindow, runController, cm, aiLog, runAndFix };
 }
 type Fresh = Awaited<ReturnType<typeof fresh>>;
 
@@ -151,6 +153,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000} s`)), ms))]);
 }
 
+const wizardRunAndFix = process.env.LIVE_RUN_AND_FIX === '1';
+
 function installSettings(cfg: LiveConfig): void {
   // as after Test Connection with this server; no form picture (no canvas in jsdom, see the report)
   localStorage.setItem('vibebasic.settings:ai', JSON.stringify({
@@ -159,7 +163,7 @@ function installSettings(cfg: LiveConfig): void {
 }
 
 /** One code-mode or form-mode request from the window of `step.item`, as Tools > Ask AI... does it. */
-async function askStep(m: Fresh, ide: InstanceType<Fresh['ideState']['IdeState']>, step: Task['steps'][number], backend: Backend, mdi: HTMLElement): Promise<StepRecord> {
+async function askStep(m: Fresh, ide: InstanceType<Fresh['ideState']['IdeState']>, step: Task['steps'][number], backend: Backend, mdi: HTMLElement, tryIt = false): Promise<StepRecord> {
   const item = itemOf(ide.project, step.item);
   if (!item) throw new Error(`no item ${step.item}`);
   const id = item.id;
@@ -177,7 +181,15 @@ async function askStep(m: Fresh, ide: InstanceType<Fresh['ideState']['IdeState']
   driver.reset(step.prompt, step.changes, step.askMore);
   m.aiLog.clearAiLog();
   const t0 = Date.now();
-  await m.ask.askAi(ide, backend, { codeWindowFor: x => (x === id ? win : null) }, document);
+  let rf: StepRecord['runAndFix'];
+  const afterApply = tryIt && isForm
+    ? async (_id: string, settings: Parameters<Fresh['runAndFix']['runAndFix']>[2]) => {
+      const t = Date.now();
+      const r = await m.runAndFix.runAndFix(ide, backend, settings, document);
+      rf = { ...r, seconds: (Date.now() - t) / 1000 };
+    }
+    : undefined;
+  await m.ask.askAi(ide, backend, { codeWindowFor: x => (x === id ? win : null) }, document, { afterApply });
   const seconds = (Date.now() - t0) / 1000;
   const now = itemById(ide.project, id)!;
   const nowForm = ide.project.forms.find(f => f.id === id);
@@ -186,7 +198,9 @@ async function askStep(m: Fresh, ide: InstanceType<Fresh['ideState']['IdeState']
   const dialogs = driver.log;
   const rec: StepRecord = {
     item: step.item, view: step.view, prompt: step.prompt, dialogs, proposal: dialogs.previews.length > 0, applied, before, after,
-    lost: applied ? lostCode(before, after, changedNames(dialogs)) : [], undo: 'n/a', logStatuses: m.aiLog.aiLogEntries().map(e => e.status), seconds,
+    // a run-and-fix fix changes procedures the form preview never listed
+    lost: applied ? lostCode(before, after, changedNames(dialogs)).filter(x => !(rf?.fixed && x.endsWith(' changed but not listed'))) : [],
+    undo: 'n/a', runAndFix: rf, logStatuses: m.aiLog.aiLogEntries().map(e => e.status), seconds,
   };
   if (isForm && nowForm) {
     rec.layoutNew = newLayoutProblems(beforeForm, nowForm);
@@ -198,9 +212,10 @@ async function askStep(m: Fresh, ide: InstanceType<Fresh['ideState']['IdeState']
     // one undo restores the state before, redo brings the change back
     if (isForm) {
       const afterJson = formJson(nowForm);
-      ide.stack.undo();
+      const steps = rf?.fixed ? 2 : 1;   // the run-and-fix fixes are one more undo step
+      for (let i = 0; i < steps; i++) ide.stack.undo();
       const u = formJson(ide.project.forms.find(f => f.id === id)) === formJson(beforeForm);
-      ide.stack.redo();
+      for (let i = 0; i < steps; i++) ide.stack.redo();
       const r = formJson(ide.project.forms.find(f => f.id === id)) === afterJson;
       rec.undo = u && r ? 'ok' : 'failed';
       if (!u || !r) rec.undoDetail = `undo restores: ${u}, redo restores: ${r}`;
@@ -307,7 +322,7 @@ export async function runTask(task: Task, run: number, cfg: LiveConfig): Promise
       rec.steps.push(r.step);
       rec.error = r.error;
     } else {
-      for (const step of task.steps) rec.steps.push(await askStep(m, ide, step, backend, mdi));
+      for (const step of task.steps) rec.steps.push(await askStep(m, ide, step, backend, mdi, wizardRunAndFix && task.category === 'wizard'));
     }
     rec.finalProject = structuredClone(ide.project);
     await judge(task, rec);
