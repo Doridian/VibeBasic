@@ -201,6 +201,7 @@ export class RunController {
           return it && it.code !== c.running ? [setCodeCmd(c.id, c.running)] : [];
         });
         if (cmds.length) this.ide.stack.execute(compositeCmd('Undo the edit', cmds));
+        this.syncBreakpoints();   // breakpoint lines moved back with the code
       }
       return 'stay';
     } finally {

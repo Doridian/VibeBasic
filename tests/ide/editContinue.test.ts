@@ -124,15 +124,22 @@ test('a compile error in break mode shows the error and stays in break', async (
 test('the restart dialog: Undo the edit puts the code back and stays in break', async () => {
   setup(CLICK);
   const w = await startAndBreak();
+  w.toggleBreakpoint(3);
   edit(w, 'Private Sub', 'Dim g As Integer\nPrivate Sub');
   edit(w, '"old"', '"new"');
+  const setBps = vi.spyOn(rc.session!, 'setBreakpoints');
   await rc.start(false);
   expect(restartBox).toHaveBeenCalledTimes(1);
   expect(String(restartBox.mock.calls[0][1])).toMatch(/declarations/i);
   expect(ide.mode).toBe('break');
   expect(ide.project.forms[0].code).toBe(CLICK);
   expect(w.getSource()).toBe(CLICK);
-  await rc.start(false);   // F5 now runs the program's own code
+  expect(setBps.mock.calls.at(-1)).toEqual(['Form1', [3]]);   // the breakpoint went back with its line
+  await rc.start(false);   // F5 now runs the program's own code, and stops on the breakpoint at its line
+  await until(() => ide.mode === 'run');
+  await until(() => ide.mode === 'break');
+  expect(w.win.el.querySelector('.cm-line.cm-vb-break')!.textContent).toBe('    Debug.Print "old"');
+  await rc.start(false);
   await until(() => imm().value.includes('old'));
   expect(imm().value).toContain('old');
 });

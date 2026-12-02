@@ -135,6 +135,36 @@ test('external change reloads the document; line errors and break line', () => {
   expect(view.dom.querySelector('.cm-vb-break')).toBeNull();
 });
 
+test('the yellow line follows its statement through edits in break mode (Edit and Continue)', async () => {
+  const { undo, isolateHistory } = await import('@codemirror/commands');
+  const doc = '  a = 1\n  y = 2\n  b = 3';
+  const fresh = () => { set(doc, 0); cw.setBreakLine(2); };
+  const yellow = () => view.dom.querySelector('.cm-vb-break')?.textContent;
+  ide.setMode('break');
+  // Enter at the start of the yellow line, a line pasted above it, typing at its end: it stays on its statement
+  fresh();
+  view.dispatch({ changes: { from: view.state.doc.line(2).from, insert: '\n' } });
+  expect(cw.getBreakLine()).toBe(3);
+  view.dispatch({ changes: { from: view.state.doc.line(3).to, insert: '\n' } });
+  expect(yellow()).toBe('  y = 2');
+  // the yellow line deleted (as a whole line): the next statement; Ctrl+Z brings the marker back to it
+  fresh();
+  view.dispatch({ changes: { from: view.state.doc.line(2).from, to: view.state.doc.line(3).from }, annotations: isolateHistory.of('full') });
+  expect(yellow()).toBe('  b = 3');
+  undo(view);
+  expect(view.state.doc.toString()).toBe(doc);
+  expect(yellow()).toBe('  y = 2');
+  // backspaced away from below (the last backspace joins it to the line above): the next statement, not the one above
+  fresh();
+  const l2 = view.state.doc.line(2);
+  view.dispatch({ changes: { from: l2.from, to: l2.to } });
+  view.dispatch({ changes: { from: l2.from - 1, to: l2.from } });
+  expect(view.state.doc.toString()).toBe('  a = 1\n  b = 3');
+  expect(yellow()).toBe('  b = 3');
+  expect(cw.getBreakLine()).toBe(2);
+  ide.setMode('design');
+});
+
 test('keywords coloured, builtins not; applyChange edits', () => {
   set('If x Then MsgBox "a" \' note');
   const kw = [...view.dom.querySelectorAll('.cm-vb-kw')].map(e => e.textContent);

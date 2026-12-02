@@ -98,11 +98,25 @@ const errField = StateField.define<DecorationSet>({
 });
 
 const breakEffect = StateEffect.define<number | null>();
+/**
+ * The yellow line, held as the position of its END (Edit and Continue: it follows its statement while the user edits).
+ * Text put at its start (Enter there, a line pasted above) goes before that end; deleted as a whole line, it maps onto the
+ * next line, and Ctrl+Z inserting it back there takes the marker with it. Joined to the line above (its line break
+ * deleted, as backspacing it away from below does), the marker goes to the next line: the statement above never runs again.
+ */
 const breakField = StateField.define<number | null>({
   create: () => null,
   update(v, tr) {
-    // text typed at the start of the yellow line (Enter there) goes above it: the marker stays with its statement
-    if (v !== null && tr.docChanged) v = tr.changes.mapPos(v, 1);
+    if (v !== null && tr.docChanged) {
+      const old = tr.startState.doc.lineAt(v);
+      let joined = false;
+      if (old.number > 1) tr.changes.iterChangedRanges((fromA, toA) => { if (fromA < old.from && toA >= old.from) joined = true; });
+      v = tr.changes.mapPos(v, -1);
+      if (joined) {
+        const doc = tr.state.doc, at = doc.lineAt(v);
+        v = at.number < doc.lines ? doc.line(at.number + 1).to : v;
+      }
+    }
     for (const e of tr.effects) if (e.is(breakEffect)) v = e.value;
     return v;
   },
@@ -612,7 +626,8 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
       if (r) api.gotoLine(Math.min(r.line + 1, r.endLine));
     },
     setBreakLine(n) {
-      view.dispatch({ effects: [breakEffect.of(n === null ? null : lineStart(n)), ...(n === null ? [] : revealEffects(view.state, lineStart(n)))], scrollIntoView: false });
+      const end = n === null ? null : view.state.doc.lineAt(lineStart(n)).to;   // breakField holds the line's end
+      view.dispatch({ effects: [breakEffect.of(end), ...(n === null ? [] : revealEffects(view.state, lineStart(n)))], scrollIntoView: false });
       if (n !== null) view.dispatch({ effects: EditorView.scrollIntoView(lineStart(n), { y: 'center' }) });
     },
     getBreakLine() {
