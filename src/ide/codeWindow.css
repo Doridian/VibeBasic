@@ -14,6 +14,13 @@
   background: #ffffe1; color: #000; border: 1px solid #000; padding: 2px 4px; margin: 0 2px;
   font: 11px Tahoma, "MS Sans Serif", sans-serif; max-width: 340px;
 }
+/* Parameter Info and Quick Info: VB6's yellow tip, the signature on top (the current parameter in bold), the explanation below */
+.cw-editor .cm-editor .cm-tooltip:has(> .cm-vb-tip) { border: none; background: transparent; }
+.cw-editor .cm-editor .cm-vb-tip {
+  background: #ffffe1; color: #000; border: 1px solid #000; padding: 1px 4px;
+  font: 11px Tahoma, "MS Sans Serif", sans-serif; max-width: 520px; white-space: normal;
+}
+.cw-editor .cm-editor .cm-vb-tip-info { margin-top: 2px; }
 .cw-editor .cm-editor .cm-completionIcon { position: relative; width: 12px; height: 12px; padding: 0; margin-right: 4px; vertical-align: -2px; opacity: 1; }
 .cw-editor .cm-editor .cm-completionIcon::after { content: ''; position: absolute; box-sizing: border-box; }
 /* property: a card; method and function: VB6's green brick; event: a lightning bolt; constant: a grey box with a bar */

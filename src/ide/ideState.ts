@@ -13,6 +13,8 @@ export interface IdeOptions {
   procedureSeparator: boolean; codePalette: 'vs' | 'vb6'; codeFontSize: number;
   /** IntelliSense lists open by themselves while typing (after a dot, `=`, As, a constant argument); Ctrl+J and Ctrl+Space work always. */
   autoListMembers: boolean;
+  /** Parameter Info opens by itself while typing a call, and hovering a name shows Quick Info; Ctrl+Shift+I works always. */
+  autoQuickInfo: boolean;
   /** The New Project dialog when VibeBasic starts (Options > General, Prompt for project), else a Standard EXE. */
   promptForProject: boolean;
 }
@@ -21,6 +23,7 @@ export const OPTION_EXPLICIT = 'Option Explicit\n';
 export const DEFAULT_OPTIONS: IdeOptions = {
   autoSyntaxCheck: true, requireVariableDeclaration: false, showGrid: true, gridWidth: 120, gridHeight: 120, alignToGrid: true,
   procedureSeparator: true, codePalette: 'vs', codeFontSize: 13, promptForProject: true, autoListMembers: true,
+  autoQuickInfo: true,
 };
 
 export class IdeState {

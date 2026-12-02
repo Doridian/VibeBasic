@@ -16,6 +16,7 @@ export async function showOptions(ide: IdeState, backend: Pick<Backend, 'saveSet
   const syntax = check('Auto Syntax Check', o.autoSyntaxCheck);
   const reqDecl = check('Require Variable Declaration', o.requireVariableDeclaration);
   const autoList = check('Auto List Members', o.autoListMembers);
+  const autoQuick = check('Auto Quick Info', o.autoQuickInfo);
   const grid = check('Show Grid', o.showGrid);
   const w = h('input', { type: 'text', value: String(o.gridWidth), class: 'dlgform98-num' });
   const hh = h('input', { type: 'text', value: String(o.gridHeight), class: 'dlgform98-num' });
@@ -28,7 +29,7 @@ export async function showOptions(ide: IdeState, backend: Pick<Backend, 'saveSet
   const size = h('select', { class: 'dlgform98-select' }, ...FONT_SIZES.map(n => h('option', { value: String(n) }, String(n))));
   size.value = String(FONT_SIZES.includes(o.codeFontSize) ? o.codeFontSize : 13);
 
-  const editor: DialogTab = { label: 'Editor', content: h('div', { class: 'dlgform98' }, syntax.el, reqDecl.el, autoList.el, procSep.el) };
+  const editor: DialogTab = { label: 'Editor', content: h('div', { class: 'dlgform98' }, syntax.el, reqDecl.el, autoList.el, autoQuick.el, procSep.el) };
   const format: DialogTab = { label: 'Editor Format', content: h('div', { class: 'dlgform98' }, field('Colors:', palette), field('Size:', size)) };
   const general: DialogTab = {
     label: 'General',
@@ -39,6 +40,7 @@ export async function showOptions(ide: IdeState, backend: Pick<Backend, 'saveSet
   await runTabbedDialog(doc, 'Options', tabs, () => {
     ide.setOptions({
       autoSyntaxCheck: syntax.input.checked, requireVariableDeclaration: reqDecl.input.checked, autoListMembers: autoList.input.checked,
+      autoQuickInfo: autoQuick.input.checked,
       showGrid: grid.input.checked, gridWidth: Number(w.value), gridHeight: Number(hh.value), alignToGrid: align.input.checked,
       procedureSeparator: procSep.input.checked, codePalette: palette.value === 'vb6' ? 'vb6' : 'vs', codeFontSize: Number(size.value),
       promptForProject: prompt.input.checked,

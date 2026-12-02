@@ -11,7 +11,7 @@ export interface IdeActions { [name: string]: IdeAction }
 /** Every action name the shell knows. Later tasks register handlers under these names. */
 export const ACTION_NAMES = [
   'newProject', 'openProject', 'saveProject', 'saveProjectAs', 'makeApp', 'exit',
-  'undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll', 'find', 'listMembers', 'completeWord',
+  'undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll', 'find', 'listMembers', 'quickInfo', 'parameterInfo', 'completeWord',
   'toggleOutlining', 'toggleAllOutlining', 'collapseToDefinitions',
   'viewCode', 'viewObject', 'viewImmediate', 'viewLocals', 'viewWatch', 'viewCallStack', 'viewProjectExplorer', 'viewProperties', 'viewToolbox',
   'addForm', 'addMdiForm', 'addModule', 'addClassModule', 'addFile', 'removeItem', 'components', 'projectProperties',
@@ -115,6 +115,8 @@ export function buildMenus(ide: IdeActions, state?: IdeState, o: { breakOnError?
       sep(),
       // IntelliSense: design and break mode; the code editor's keymap handles the keys while it has the focus
       mk('List Members', 'listMembers', 'Ctrl+J', () => inCode() && (state?.mode ?? 'design') !== 'run'),
+      mk('Quick Info', 'quickInfo', 'Ctrl+Shift+I', () => inCode() && (state?.mode ?? 'design') !== 'run'),
+      mk('Parameter Info', 'parameterInfo', 'Ctrl+Shift+I', () => inCode() && (state?.mode ?? 'design') !== 'run'),
       mk('Complete Word', 'completeWord', 'Ctrl+Space', () => inCode() && (state?.mode ?? 'design') !== 'run'),
       sep(),
       // two-key chords (Visual Studio): the code editor's keymap handles them, bindShortcuts skips them

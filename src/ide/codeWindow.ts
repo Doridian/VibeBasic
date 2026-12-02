@@ -23,6 +23,7 @@ import type { IdeState } from './ideState';
 import type { IdeActions } from './menus';
 import { intellisenseSources, listKeys, showList } from './intellisense/sources';
 import { ProjectIndex } from './intellisense/symbols';
+import { parameterInfo, quickInfo, showParameterInfo, showQuickInfo, type TipEnv } from './intellisense/tips';
 import { bpEffect, bpField, bpLines, toggleBreakpointAt } from './breakpoints';
 import { SpanCache, editorLook, refreshHighlight, vbHighlight, vbTheme } from './vbLanguage';
 import { collapseToDefinitions, indentGuides, outlining, procedureSeparator, revealEffects, toggleAllOutlining, toggleOutliningExpansion } from './vbOutlining';
@@ -517,7 +518,7 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
   // control and form names (coloured like VS user types)
   const spans = new SpanCache(() => new Set([...controls().map(c => c.name.toLowerCase()), ...ide.project.forms.map(f => f.name.toLowerCase())]));
   // break mode: hovering a variable or obj.Property shows its value (a selection hovered shows the selected expression)
-  const dataTips = hoverTooltip((v, pos) => {
+  const dataTipAt = (v: EditorView, pos: number): { from: number; to: number; text: string } | null => {
     const tip = envs.get(ide)?.dataTip;
     const name = item()?.name;
     if (ide.mode !== 'break' || !tip || !name) return null;
@@ -531,21 +532,29 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
       r = e && { from: line.from + e.from, to: line.from + e.to, text: e.text };
     }
     const text = r && r.text ? tip(name, r.text) : null;
-    if (!r || !text) return null;
-    return { pos: r.from, end: r.to, above: false, create: () => ({ dom: h('div', { class: 'cm-vb-datatip' }, text) }) };
+    return r && text ? { from: r.from, to: r.to, text } : null;
+  };
+  const dataTips = hoverTooltip((v, pos) => {
+    const r = dataTipAt(v, pos);
+    if (!r) return null;
+    return { pos: r.from, end: r.to, above: false, create: () => ({ dom: h('div', { class: 'cm-vb-datatip' }, r.text) }) };
   }, { hoverTime: 400 });
+  // IntelliSense in design and break mode (the editor is read-only while the program runs); the data tip wins where it has a value
+  const sense: TipEnv = {
+    ix: projectIndex(ide), moduleName: () => item()?.name ?? '', options: () => ide.options, active: () => ide.mode !== 'run',
+    hasValue: (v, pos) => dataTipAt(v, pos) !== null,
+  };
   const state = EditorState.create({
     doc: norm(item0.code),
     extensions: [
       lock.of(lockExt()),
       history(), search({ top: true }),
-      // IntelliSense lists in design and break mode (the editor is read-only while the program runs)
       autocompletion({
-        override: intellisenseSources({ ix: projectIndex(ide), moduleName: () => item()?.name ?? '', options: () => ide.options })
-          .map(source => (ctx: CompletionContext) => (ide.mode === 'run' ? null : source(ctx))),
+        override: intellisenseSources(sense).map(source => (ctx: CompletionContext) => (ide.mode === 'run' ? null : source(ctx))),
         defaultKeymap: false,
       }),
-      listKeys(vbEnter),
+      // the tips' keys before the lists': one Escape closes both
+      parameterInfo(sense), quickInfo(sense), listKeys(vbEnter),
       vbHighlight(spans), vbTheme, look.of(lookExt()), errField, breakExt, outlining, separator.of(sepExt()), indentGuides, editingHelpers(spans),
       keymap.of([
         { key: 'Enter', run: vbEnter }, { key: 'Tab', run: c => acceptCompletion(c) || vbTab(c) }, { key: 'Shift-Tab', run: indentLess },
@@ -749,6 +758,10 @@ export function registerCodeActions(ide: IdeState, actions: IdeActions, env: Cod
     const v = viewOf();
     if (v && ide.mode !== 'run') { v.focus(); showList(v); }
   };
+  // Edit > Quick Info and Parameter Info (Ctrl+Shift+I in the editor: Parameter Info inside a call, else Quick Info)
+  for (const [name, cmd] of [['quickInfo', showQuickInfo], ['parameterInfo', showParameterInfo]] as const) {
+    actions[name] = () => { const v = viewOf(); if (v && ide.mode !== 'run') { v.focus(); cmd(v); } };
+  }
   // Edit > Outlining
   for (const [name, cmd] of [['toggleOutlining', toggleOutliningExpansion], ['toggleAllOutlining', toggleAllOutlining],
     ['collapseToDefinitions', collapseToDefinitions]] as const) {
