@@ -501,7 +501,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
     if (hadFocus && fe) { fe.focus(); if (fe instanceof HTMLInputElement && !fe.readOnly) fe.select(); }
   }
 
-  /** Read-only while a program runs or is in break mode (edit-and-continue comes in phase 6). */
+  /** Read-only while a program runs or is in break mode (as in VB6, Edit and Continue changes code only). */
   function lockIfRunning(): void {
     if (ide.mode !== 'design') for (const el of root.querySelectorAll<HTMLElement>('input, textarea, select, button')) el.setAttribute('disabled', '');
     root.classList.toggle('pw98-readonly', ide.mode !== 'design');
