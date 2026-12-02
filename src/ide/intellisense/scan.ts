@@ -209,7 +209,36 @@ const NOT_CALLS = new Set(['if', 'elseif', 'else', 'while', 'wend', 'do', 'loop'
   'implements', 'goto', 'gosub', 'return', 'resume', 'on', 'exit', 'then', 'to', 'step', 'call', 'and', 'or', 'not', 'xor', 'eqv', 'imp', 'mod',
   'is', 'like', 'in', 'new', 'as', 'byval', 'byref', 'optional', 'paramarray', 'event', 'raiseevent', 'stop']);
 
-interface Frame { open: number; commas: number; callee: string[] | null; calleeLeading: boolean }
+interface Frame { open: number; commas: number; callee: string[] | null; calleeLeading: boolean; coord?: boolean }
+
+/** Where the part of a statement that matters starts: after the last `:` outside parentheses, a line number, `If .. Then` and the last `Else`. */
+function statementBase(code: string): number {
+  let base = 0;
+  let depth = 0;
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] === '(') depth++;
+    else if (code[i] === ')') depth = Math.max(0, depth - 1);
+    else if (code[i] === ':' && depth === 0 && code[i + 1] !== '=') base = i + 1;
+  }
+  const strip = (re: RegExp) => { const m = re.exec(code.slice(base)); if (m) base += m[0].length; };
+  strip(/^\s*\d+\s+/);
+  for (let round = 0; round < 2; round++) {
+    strip(/^\s*(?:else\s+)?if\b.*?\bthen\b/i);
+    // A single-line If: the statement after the last top-level Else is the one being typed.
+    const rest = code.slice(base);
+    let last = -1;
+    for (const m of rest.matchAll(/\belse\b/gi)) {
+      let d = 0;
+      for (const c of rest.slice(0, m.index)) { if (c === '(') d++; else if (c === ')') d--; }
+      if (d === 0) last = m.index! + 4;
+    }
+    if (last >= 0) base += last;
+  }
+  return base;
+}
+
+const DECLARATIONS = new Set(['dim', 'redim', 'private', 'public', 'static', 'const', 'global', 'friend', 'sub', 'function', 'property', 'declare', 'event']);
+const DRAWING = /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*(?:line|pset|circle|scale)\s+(?!input\b)/i;
 
 /** Gives the callee chain made absolute: a With-relative one gets the With target in front. */
 function absolute(text: string, pos: number, segs: string[], leading: boolean): string[] | null {
@@ -222,30 +251,36 @@ export function callContext(text: string, pos: number): CallContext | null {
   const s = statementAt(text, pos);
   if (s.inString || s.inComment) return null;
   const { code } = s;
-  // The part of the statement that matters starts after the last `:` outside parentheses, a line number, and `If .. Then` / `Else`.
-  let base = 0;
-  let depth = 0;
-  for (let i = 0; i < code.length; i++) {
-    if (code[i] === '(') depth++;
-    else if (code[i] === ')') depth = Math.max(0, depth - 1);
-    else if (code[i] === ':' && depth === 0 && code[i + 1] !== '=') base = i + 1;
-  }
-  const strip = (re: RegExp) => { const m = re.exec(code.slice(base)); if (m) base += m[0].length; };
-  strip(/^\s*\d+\s+/);
-  strip(/^\s*(?:else\s+)?if\b.*?\bthen\b/i);
-  strip(/^\s*else\b/i);
+  const base = statementBase(code);
   const frames: Frame[] = [];
   const top: Frame = { open: -1, commas: 0, callee: null, calleeLeading: false };
   frames.push(top);
+  const firstWord = /^\s*(\w+)/.exec(code.slice(base))?.[1].toLowerCase() ?? '';
+  if (DECLARATIONS.has(firstWord)) return null;
+  // Line, PSet, Circle and Scale: the commas inside the coordinate parentheses and the `-` between two points separate arguments too.
+  const drawing = DRAWING.test(code.slice(base));
+  const isLine = /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*line\s/i.test(code.slice(base));
+  const prevChar = (i: number) => { let j = i - 1; while (j >= base && code[j] === ' ') j--; return j; };
   for (let i = base; i < code.length; i++) {
     const c = code[i];
     const f = frames[frames.length - 1];
     if (c === '(') {
       const ch = isWord(code[i - 1]) || code[i - 1] === ')' ? chainBefore(s, i) : null;
-      const name = ch ? ch.segs[ch.segs.length - 1].toLowerCase() : '';
-      const isCall = !!ch && !NOT_CALLS.has(name) && !(ch.segs.length === 1 && !ch.leading && NOT_CALLS.has(name));
-      frames.push({ open: i, commas: 0, callee: isCall ? ch!.segs : null, calleeLeading: isCall && ch!.leading });
-    } else if (c === ')') { if (frames.length > 1) frames.pop(); } else if (c === ',') f.commas++;
+      const isCall = !!ch && !NOT_CALLS.has(ch.segs[ch.segs.length - 1].toLowerCase());
+      let coord = false;
+      if (drawing && !isCall && frames.every(x => x === top || x.coord)) {
+        const j = prevChar(i);
+        const before = j >= base ? code.slice(0, j + 1) : '';
+        coord = !(isWord(code[j]) || code[j] === ')') || /\bstep$/i.test(before) || /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*(?:line|pset|circle|scale)$/i.test(code.slice(base, j + 1));
+      }
+      frames.push({ open: i, commas: 0, callee: isCall ? ch!.segs : null, calleeLeading: isCall && ch!.leading, coord });
+    } else if (c === ')') { if (frames.length > 1) frames.pop(); }
+    else if (c === ',') (f.coord ? top : f).commas++;
+    else if (c === '-' && drawing && f === top) {
+      const j = prevChar(i);
+      if (code[j] === ')') top.commas++;
+      else if (isLine && /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*line$/i.test(code.slice(base, j + 1))) top.commas += 2;
+    }
   }
   for (let k = frames.length - 1; k > 0; k--) {
     const f = frames[k];
@@ -277,9 +312,12 @@ export function callContext(text: string, pos: number): CallContext | null {
     else if (name === 'Line Input') return null;
   }
   let commas = 0;
-  let d = 0;
-  for (const c of argText) {
-    if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && d === 0) commas++;
+  if (drawing) commas = top.commas;
+  else {
+    let d = 0;
+    for (const c of argText) {
+      if (c === '(') d++; else if (c === ')') d--; else if (c === ',' && d === 0) commas++;
+    }
   }
   const callee = absolute(text, pos, segs, leading);
   return callee ? { callee, argIndex: commas, paren: false, openPos: s.start + nameEnd } : null;
@@ -292,7 +330,7 @@ export function asTypeContext(text: string, pos: number): { prefix: string; from
   if (!m) return null;
   if (m[1] && !isIdentStart(m[1][0])) return null;
   // `Open f For Input As #1` is not a type position, and a qualified type (`ADODB.Rec`) gets no list.
-  if (/^\s*(?:\d+\s+)?open\b/i.test(s.code)) return null;
+  if (/^\s*(?:open|name)\b/i.test(s.code.slice(statementBase(s.code)))) return null;
   if (s.code[s.code.length - m[1].length - 1] === '.') return null;
   return { prefix: m[1], from: pos - m[1].length };
 }

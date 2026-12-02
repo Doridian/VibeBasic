@@ -174,3 +174,20 @@ describe('calleeEntry', () => {
     expect(c(['Show'], 'Mod1')).toBeNull();
   });
 });
+
+describe('fix round 1', () => {
+  test('Me.Controls lists no members that are not its own', () => {
+    expect(t(['Me', 'Controls'])).toBeNull();
+    expect(names(['Me'])).toContain('Controls');
+  });
+  test('a control that is not an array takes no index', () => {
+    expect(t(['Text1(0)'])).toBeNull();
+    expect(t(['Me', 'Text1(0)'])).toBeNull();
+    expect(t(['Text1'])).toEqual({ kind: 'control', type: 'TextBox' });
+  });
+  test('a write-only class property has no call form', () => {
+    const x = ix();
+    const e = membersOf(x, { kind: 'class', name: 'Class1' });
+    expect(e.find(m => m.name === 'Size')!.signature).toBeUndefined();
+  });
+});

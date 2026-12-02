@@ -19,7 +19,7 @@ const lc = (s: string) => s.toLowerCase();
 /** What a run-time form has besides its registry members (formInstance.ts FORM_OBJECTS). */
 const FORM_OBJECTS: Entry[] = [
   { name: 'ActiveControl', kind: 'property', info: 'The control on the form that has the focus.' },
-  { name: 'Controls', kind: 'property', returns: 'Forms', info: 'The controls of the form, as a collection: Controls.Count, Controls(0).' },
+  { name: 'Controls', kind: 'property', info: 'The controls of the form, as a collection: Controls.Count, Controls(0).' },
   { name: 'Count', kind: 'property', returns: 'Long', info: 'The number of controls on the form.' },
 ];
 
@@ -72,7 +72,7 @@ function typeFromReturns(returns: string | undefined): TypeRef | null {
 function typeOfSym(ix: ProjectIndex, sym: Sym, args: boolean): TypeRef | null {
   switch (sym.kind) {
     case 'control':
-      if (sym.isArray && !args) return null;
+      if (!!sym.isArray !== args) return null;
       return sym.controlType ? { kind: 'control', type: sym.controlType } : null;
     case 'form': return { kind: 'form', name: sym.name };
     case 'enum': return { kind: 'enum', name: sym.name };
@@ -173,7 +173,8 @@ function classMembers(ix: ProjectIndex, cls: string): Entry[] {
       const main = isProp ? get ?? s : s;
       const e: Entry = { name: s.name, kind: isProp ? 'property' : 'method', info: isProp ? `A property of ${cls}, written by its Property procedures.` : `A ${s.procKind === 'function' ? 'Function' : 'Sub'} of ${cls}.` };
       if (main.returns) e.returns = main.returns;
-      const sig: Param[] | undefined = main.signature;
+      // A Property Let or Set has the assigned value as its last parameter; it is not written in a call.
+      const sig: Param[] | undefined = main.procKind === 'let' || main.procKind === 'set' ? main.signature?.slice(0, -1) : main.signature;
       if (!isProp || sig?.length) e.signature = sig ?? [];
       out.push(e);
     }

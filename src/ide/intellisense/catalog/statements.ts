@@ -59,9 +59,9 @@ export const STATEMENTS: Entry[] = [
   st('Option Compare', 'Option Compare Text | Binary', '', 'Sets whether texts are compared without regard to case (Text) or exactly (Binary).'),
   // ---- drawing on a form or picture box ----
   st('Print', '[Object.]Print [OutputList]', '[OutputList]', 'Writes text on a form or picture box at the current position.'),
-  st('PSet', '[Object.]PSet [Step] (X, Y), [Color]', '[Step], X, Y, [Color]', 'Draws one point on a form or picture box.'),
-  st('Line', '[Object.]Line [[Step] (X1, Y1)] - [Step] (X2, Y2), [Color], [B[F]]', '[Step], X1, Y1, X2, Y2, [Color], [Box]', 'Draws a line or a box on a form or picture box.'),
-  st('Circle', '[Object.]Circle [Step] (X, Y), Radius, [Color, [Start, [End, [Aspect]]]]', '[Step], X, Y, Radius, [Color], [Start], [End], [Aspect]', 'Draws a circle, an ellipse or an arc on a form or picture box.'),
+  st('PSet', '[Object.]PSet [Step] (X, Y), [Color]', 'X, Y, [Color]', 'Draws one point on a form or picture box.'),
+  st('Line', '[Object.]Line [[Step] (X1, Y1)] - [Step] (X2, Y2), [Color], [B[F]]', 'X1, Y1, X2, Y2, [Color], [BF]', 'Draws a line or a box on a form or picture box.'),
+  st('Circle', '[Object.]Circle [Step] (X, Y), Radius, [Color, [Start, [End, [Aspect]]]]', 'X, Y, Radius, [Color], [Start], [End], [Aspect]', 'Draws a circle, an ellipse or an arc on a form or picture box.'),
   st('Scale', '[Object.]Scale [(X1, Y1) - (X2, Y2)]', '[X1], [Y1], [X2], [Y2]', 'Sets the coordinate system of a form or picture box; with no arguments, resets it.'),
 ];
 

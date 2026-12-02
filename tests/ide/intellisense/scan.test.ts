@@ -114,3 +114,40 @@ describe('asTypeContext, assignContext, wordContext', () => {
     expect(wordContext("x = 1 ' ab", 10)).toBeNull();
   });
 });
+
+describe('fix round 1', () => {
+  test('a single-line If takes the statement after the last Else', () => {
+    const a = callContext('If ok Then Beep Else MsgBox "No", ', 34)!;
+    expect(a.callee).toEqual(['MsgBox']);
+    expect(a.argIndex).toBe(1);
+    expect(callContext('If ok Then Text1.SetFocus Else MsgBox "No", ', 43)!.callee).toEqual(['MsgBox']);
+    expect(callContext('If ok Then Beep Else Text1.Move 1, ', 35)!.callee).toEqual(['Text1', 'Move']);
+  });
+  test('drawing statements count coordinates and the dash as arguments', () => {
+    const idx = (t: string) => callContext(t, t.length)!.argIndex;
+    expect(idx('Line (0, 0)-(10, ')).toBe(3);
+    expect(idx('Line (0, 0)-(10, 10), ')).toBe(4);
+    expect(idx('Line (0, 0)-(10, 10), , ')).toBe(5);
+    expect(idx('Line Step(0, 0)-Step(1, ')).toBe(3);
+    expect(idx('Line -(5, ')).toBe(3);
+    expect(idx('Circle (x, y), r, ')).toBe(3);
+    expect(idx('PSet (1, ')).toBe(1);
+    expect(idx('PSet Step (1, 2), ')).toBe(2);
+    expect(idx('Printer.Line (0, 0)-(')).toBe(2);
+    expect(idx('Scale (0, 0)-(100, ')).toBe(3);
+    expect(idx('Circle (Sqr(2), ')).toBe(1);
+    expect(callContext('Circle (Sqr(2, ', 15)!.callee).toEqual(['Sqr']);
+    expect(callContext('Line Input #1, ', 15)!.callee).toEqual(['Line Input #']);
+  });
+  test('declarations are not calls', () => {
+    expect(callContext('Dim a(1, ', 9)).toBeNull();
+    expect(callContext('ReDim Preserve a(1, ', 20)).toBeNull();
+    expect(callContext('Private Sub Foo(a, ', 19)).toBeNull();
+  });
+  test('As after Open or Name, even after a colon or Then, is no type position', () => {
+    expect(asTypeContext('Name a As b', 11)).toBeNull();
+    expect(asTypeContext('Dim x: Open f For Input As ', 27)).toBeNull();
+    expect(asTypeContext('If a Then Open f For Input As ', 30)).toBeNull();
+    expect(asTypeContext('Open f For Input: Dim x As Str', 30)).toEqual({ prefix: 'Str', from: 27 });
+  });
+});
