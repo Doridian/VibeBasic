@@ -183,6 +183,16 @@ const listStartField = StateField.define<number | null>({
   },
 });
 
+/** Whether the user moved the selection in the open list with the arrow or Page keys; cleared when the text changes. */
+const listMoved = StateEffect.define<boolean>();
+const listMovedField = StateField.define<boolean>({
+  create: () => false,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(listMoved)) return e.value;
+    return tr.docChanged ? false : v;
+  },
+});
+
 /** Ctrl+J, Ctrl+Space and the Edit menu: opens the list that fits the position. */
 export function showList(view: EditorView): boolean {
   view.dispatch({ effects: listStart.of(view.state.selection.main.head) });
@@ -245,31 +255,44 @@ export function intellisenseSources(env: ListEnv): CompletionSource[] {
 /**
  * The keys of the lists: Ctrl+J (List Members) and Ctrl+Space (Complete Word; Alt+Esc on a Mac, where Ctrl+Space switches the
  * input source); while a list is open, the arrows and Page Up/Down move in it, Escape closes it, and Enter chooses the selected
- * option, except when the word typed is already one of the options in full: then the list closes and Enter does `newline`.
+ * option, except when the word typed is already one of the options in full, or nothing is typed and the selection was not moved with the keys: then the list closes and Enter does `newline`.
  */
 export function listKeys(newline: Command): Extension {
   const enter: Command = view => {
     if (completionStatus(view.state) !== 'active') return false;
     const head = view.state.selection.main.head;
     const word = lc(/\w*$/.exec(view.state.sliceDoc(view.state.doc.lineAt(head).from, head))![0]);
+    const moved = view.state.field(listMovedField, false);
+    view.dispatch({ effects: listMoved.of(false) });
+    // a list that opened by itself with nothing typed (after `Show `, a comma) offers a choice nobody made: Enter is a newline
+    if (!word && !moved) {
+      closeCompletion(view);
+      return newline(view);
+    }
     if (word && currentCompletions(view.state).some(o => lc(o.label) === word)) {
       closeCompletion(view);
       return newline(view);
     }
     return acceptCompletion(view);
   };
+  const move = (forward: boolean, by?: 'page'): Command => view => {
+    const ran = moveCompletionSelection(forward, by)(view);
+    if (ran) view.dispatch({ effects: listMoved.of(true) });
+    return ran;
+  };
   return [
     listStartField,
+    listMovedField,
     Prec.highest(keymap.of([
       { key: 'Mod-j', run: showList, preventDefault: true },
       { mac: 'Ctrl-j', run: showList, preventDefault: true },
       { key: 'Ctrl-Space', run: showList, preventDefault: true },
       { mac: 'Alt-Escape', run: showList, preventDefault: true },
-      { key: 'Escape', run: closeCompletion },
-      { key: 'ArrowDown', run: moveCompletionSelection(true) },
-      { key: 'ArrowUp', run: moveCompletionSelection(false) },
-      { key: 'PageDown', run: moveCompletionSelection(true, 'page') },
-      { key: 'PageUp', run: moveCompletionSelection(false, 'page') },
+      { key: 'Escape', run: view => { const ran = closeCompletion(view); if (ran) view.dispatch({ effects: listMoved.of(false) }); return ran; } },
+      { key: 'ArrowDown', run: move(true) },
+      { key: 'ArrowUp', run: move(false) },
+      { key: 'PageDown', run: move(true, 'page') },
+      { key: 'PageUp', run: move(false, 'page') },
       { key: 'Enter', run: enter },
     ])),
   ];

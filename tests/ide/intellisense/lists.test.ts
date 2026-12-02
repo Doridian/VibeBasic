@@ -254,3 +254,67 @@ test('no list opens by itself inside a string or a comment', async () => {
     expect(completionStatus(view.state), text).toBeNull();
   }
 });
+
+test('Enter on a list that opened by itself with nothing typed is a newline; after an arrow key it chooses', async () => {
+  set('Private Sub Command1_Click()\n  ');
+  type('Me.Show ');
+  await settle();
+  key('Enter');
+  expect(view.state.doc.lines).toBe(3);
+  expect(view.state.doc.line(2).text).toBe('  Me.Show');
+  set('Private Sub Command1_Click()\n  ');
+  type('MsgBox "Hi", ');
+  await settle();
+  expect(completionStatus(view.state)).toBe('active');
+  key('ArrowDown');
+  const chosen = shown()[1];
+  key('Enter');
+  expect(view.state.doc.line(2).text).toBe(`  MsgBox "Hi", ${chosen}`);
+  expect(view.state.doc.lines).toBe(2);
+  // Tab still accepts the selected option
+  set('Private Sub Command1_Click()\n  ');
+  type('MsgBox "Hi", ');
+  await settle();
+  key('Tab');
+  expect(view.state.doc.line(2).text).toBe(`  MsgBox "Hi", ${shown()[0] ?? 'vbOKOnly'}`);
+});
+
+test('Me. lists the controls and form members; Me.Text1.SetF completes; a control array answers by its index', () => {
+  set('Private Sub Command1_Click()\n  Me.');
+  expect(labels()).toEqual(expect.arrayContaining(['Text1', 'Caption', 'Show']));
+  set('Private Sub Command1_Click()\n  Me.Text1.SetF');
+  expect(labels()).toEqual(['SetFocus']);
+  for (const index of [0, 1]) {
+    const d = newControl(form(), 'CommandButton', { left: 0, top: 0 }, null);
+    d.name = 'Cmd'; d.index = index;
+    ide.stack.execute(addControlsCmd(form().id, [d]));
+  }
+  set('Private Sub Command1_Click()\n  Cmd(0).Cap');
+  expect(labels()).toEqual(['Caption']);
+});
+
+test('global objects list their members: Screen, Clipboard, Forms, Controls', () => {
+  set('Private Sub Command1_Click()\n  Screen.Active');
+  expect(labels()).toEqual(['ActiveControl', 'ActiveForm']);
+  set('Private Sub Command1_Click()\n  Clipboard.');
+  expect(labels()).toEqual(['Clear', 'GetFormat', 'GetText', 'SetText']);
+  set('Private Sub Command1_Click()\n  n = Forms.C');
+  expect(labels()).toEqual(['Count']);
+  set('Private Sub Command1_Click()\n  Controls.');
+  expect(labels()).toEqual(['Count', 'Item']);
+});
+
+test('no list inside a string, after an unknown object, or in a comment', () => {
+  set('Private Sub Command1_Click()\n  x = "Text1.');
+  expect(labels()).toEqual([]);
+  set('Private Sub Command1_Click()\n  Foo.');
+  expect(labels()).toEqual([]);
+  set("Private Sub Command1_Click()\n  x = 1 ' Text1.");
+  expect(labels()).toEqual([]);
+});
+
+test('members of a class variable (class modules): Public ones only', () => {
+  ide.project.modules.push({ id: 'k', name: 'Worker', kind: 'class', code: 'Public Name As String\nPublic Sub Go()\nEnd Sub\nPrivate Sub Hidden()\nEnd Sub\nPublic Property Get Total() As Long\nEnd Property' } as never);
+  set('Private Sub Command1_Click()\n  Dim w As Worker\n  w.');
+  expect(labels()).toEqual(['Go', 'Name', 'Total']);
+});
