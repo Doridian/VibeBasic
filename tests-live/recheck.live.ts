@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'vitest';
 import { judge, type RunRecord } from './flows';
-import { TASKS } from './tasks';
+import { TASKS, WIZARD_TASKS } from './tasks';
 
 const files = (process.env.LIVE_RECHECK ?? '').split(',').filter(Boolean);
 test.skipIf(!files.length)('re-check stored runs', async () => {
@@ -11,7 +11,7 @@ test.skipIf(!files.length)('re-check stored runs', async () => {
     const recs = (readFileSync(f, 'utf8') as string).split('\n').filter(Boolean).map((l: string) => JSON.parse(l) as RunRecord);
     let changed = 0;
     for (const r of recs) {
-      const task = TASKS.find(t => t.id === r.task);
+      const task = [...TASKS, ...WIZARD_TASKS].find(t => t.id === r.task);
       if (!task || !r.finalProject) continue;
       const was = r.success;
       await judge(task, r);

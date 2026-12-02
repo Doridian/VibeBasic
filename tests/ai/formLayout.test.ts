@@ -190,3 +190,22 @@ test('#10 the layout check measures children of a docked container against its d
   f.controls.push(b);
   expect(checkLayout(f).join('\n')).not.toMatch(/past the right edge of PictureBox/);
 });
+
+test('near-misses in a row or column are lined up locally; a move that would overlap is left to the model', async () => {
+  const { snapNearMisses } = await import('../../src/ai/layoutCheck');
+  const { newControl, newForm } = await import('../../src/model/controls');
+  const f = newForm('Form1');
+  const mk = (type: 'Label' | 'TextBox', name: string, left: number, top: number, width = 1200) => {
+    const c = newControl(f, type, { left, top, width, height: 255 }, null); c.name = name; f.controls.push(c); return c;
+  };
+  mk('Label', 'lblA', 240, 180); mk('Label', 'lblB', 1800, 120);          // a row, 60 apart
+  mk('Label', 'lblC', 240, 1000); mk('Label', 'lblD', 270, 1400);        // a column, 30 apart
+  const s = snapNearMisses(f, new Set(['lblb', 'lbld']));
+  expect(s.map(x => `${x.control.name}.${x.prop}=${x.value} (${x.to})`)).toEqual(['lblB.Top=180 (lblA)', 'lblD.Left=240 (lblA)']);
+  const g = newForm('Form1');
+  const a = newControl(g, 'Label', { left: 240, top: 240, width: 1200, height: 255 }, null); a.name = 'lblA'; g.controls.push(a);
+  const b = newControl(g, 'Label', { left: 1500, top: 200, width: 1200, height: 255 }, null); b.name = 'lblB'; g.controls.push(b);
+  const c = newControl(g, 'Label', { left: 1500, top: 480, width: 1200, height: 255 }, null); c.name = 'lblC'; g.controls.push(c);
+  // lblB to Top 240 would overlap lblC (480 - 255 = 225 < 240 + 255)
+  expect(snapNearMisses(g, new Set(['lblb'])).map(x => x.control.name)).not.toContain('lblB');
+});

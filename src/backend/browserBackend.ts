@@ -2,7 +2,7 @@ import type { Backend, MakeAppOptions, CommEvent, CommLines, SysInfoData, DbExec
 import { guessPlatform, type Platform } from '../platform';
 import type { AiModel, ChatMessage } from '../ai/types';
 import type { LanNetwork, LanServer, LanScanRequest, LanScanOptions } from '../ai/lanTypes';
-import { AI_CUT_OFF, AI_EMPTY_ANSWER, AI_TOOL_CALLS, AI_INTERRUPTED, readToolCalls, readSseEvent, SseParser, readUsage, type AiChatOptions } from '../ai/sse';
+import { AI_CUT_OFF, AI_EMPTY_ANSWER, AI_TOOL_CALLS, AI_INTERRUPTED, readToolCalls, readSseEvent, SseParser, readUsage, serverErrorHint, serverErrorText, type AiChatOptions } from '../ai/sse';
 import { redactUrl } from '../ai/aiLog';
 import { MemoryFs } from '../lang/fileio/memoryFs';
 import type { FileAccess, FileMode, FileStat } from '../lang/fileio/fsApi';
@@ -15,13 +15,9 @@ function aiEndpoint(baseUrl: string, path: string): string {
   return baseUrl.trim().replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
 }
 
-/** `error.message` (OpenAI / Ollama) or a plain string `error` from a JSON error body. */
+/** The server's message in a JSON error body (see serverErrorText). */
 function errorMessage(body: string): string | null {
-  try {
-    const e = (JSON.parse(body) as { error?: unknown } | null)?.error;
-    const m = typeof e === 'string' ? e : typeof (e as { message?: unknown } | null)?.message === 'string' ? (e as { message: string }).message : '';
-    return m.trim() || null;
-  } catch { return null; }
+  try { return serverErrorText(JSON.parse(body)); } catch { return null; }
 }
 
 async function aiRequest(baseUrl: string, apiKey: string, path: string, init: RequestInit, timeoutSecs: number, opts?: AiChatOptions): Promise<unknown> {
@@ -50,7 +46,8 @@ function httpError(res: Response, text: string, url: string): Error {
   if (res.status === 401 || res.status === 403) return new Error(`The AI server refused the request (${res.status}). Check the API key.`);
   const status = `${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
   const message = errorMessage(text);
-  if (message) return new Error(`The AI server answered ${status}: ${message}`);
+  if (message) { const hint = serverErrorHint(res.status, message); return new Error(`The AI server answered ${status}: ${message}${hint && !/[.!?]$/.test(message) ? '.' : ''}${hint}`); }
+  if (res.status === 503) return new Error(`The AI server answered ${status}.${serverErrorHint(503, '')}`);
   if (res.status === 404) return new Error(`The AI server answered 404 Not Found for ${redactUrl(url)}. Check the base URL. For Ollama it usually ends with /v1.`);
   return new Error(`The AI server answered ${status}: ${text.slice(0, 200)}`);
 }
@@ -72,7 +69,7 @@ function jsonAnswer(v: any, opts?: AiChatOptions): string {
   const choice = v?.choices?.[0], m = choice?.message;
   const finish = typeof choice?.finish_reason === 'string' ? choice.finish_reason : undefined;
   opts?.onResponse?.({ ...(typeof v?.id === 'string' ? { requestId: v.id } : {}), ...(finish ? { finishReason: finish } : {}) });
-  if (v?.error != null) throw new ServerError(finish === 'length' ? AI_CUT_OFF : errorMessage(JSON.stringify(v)) ?? AI_UNREADABLE);
+  if (v?.error != null || v?.object === 'error') throw new ServerError(finish === 'length' ? AI_CUT_OFF : errorMessage(JSON.stringify(v)) ?? AI_UNREADABLE);
   const reasoning = [m?.reasoning, m?.reasoning_content].find(t => typeof t === 'string' && t) ?? '';
   const content = typeof m?.content === 'string' ? m.content : '';
   if (reasoning) opts?.onDelta?.('reasoning', reasoning);

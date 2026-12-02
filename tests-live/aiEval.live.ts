@@ -6,7 +6,7 @@ import { dirname } from 'node:path';
 import { test, vi } from 'vitest';
 import './driver';
 import { runTask, type LiveConfig } from './flows';
-import { TASKS } from './tasks';
+import { TASKS, WIZARD_TASKS } from './tasks';
 
 vi.mock('../src/ui98/dialogs', async orig => {
   const real = await orig<typeof import('../src/ui98/dialogs')>();
@@ -30,7 +30,7 @@ const cfg: LiveConfig = { baseUrl, model: env.LIVE_MODEL ?? '', thinking: (env.L
 const runs = Number(env.LIVE_RUNS ?? 2);
 const only = env.LIVE_TASKS ? new Set(env.LIVE_TASKS.split(',').map((s: string) => s.trim())) : null;
 const out = env.LIVE_OUT ?? 'tests-live/results/results.jsonl';
-const tasks = TASKS.filter(t => (!only || only.has(t.id)) && (env.LIVE_HARD !== '1' || t.hard));
+const tasks = [...TASKS, ...WIZARD_TASKS].filter(t => (!only || only.has(t.id)) && (env.LIVE_HARD !== '1' || t.hard));
 
 test.skipIf(!baseUrl || !cfg.model)('live AI evaluation', async () => {
   mkdirSync(dirname(out), { recursive: true });

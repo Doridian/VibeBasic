@@ -4,6 +4,24 @@ All notable changes to VibeBasic. Format follows Keep a Changelog.
 
 ## [Unreleased]
 
+A bug hunt in the AI assistant against a new local model (a vision model on vLLM), with ideas taken from VisualVibe.
+
+### Fixed
+- Form mode and the AI Wizard can set a control's font at design time (`FontSize`, `FontBold`, `FontName`, `FontItalic`, or a whole `Font`), as VB6 does in the Properties window. Before, every bold title was dropped as "run time only" and cost a second, slow AI round.
+- An MDI Window menu built from an empty item named like `mnuWindowList` (or with WindowList on a sub-item) puts WindowList on the top-level menu instead of adding an empty item.
+- The form prompt says that a TextBox's or Label's Alignment 1 is Right and 2 is Center, unlike a StatusBar panel's; "right-aligned" displays came out centred.
+- Form mode takes a colour as `"RGB(43, 43, 43)"` or `"#2B2B2B"` text too. Asked for a dark look, the model worked out the BGR number of a dark grey wrongly and coloured the form red.
+- A TabStrip answer that puts Frames inside the TabStrip is told the VB6 way (Frames on the form over the TabStrip, switched in its Click by `SelectedItem.Index`), instead of being sent to an SSTab. Code using `TabStrip1.Tab` is pointed to `SelectedItem.Index`.
+- Replies whose thinking was opened by the chat template (only a closing `</think>`, as Ollama and LM Studio send for Qwen) no longer show the thinking as the answer. A `<think>` inside the answer, for example in a string, is kept.
+- Server errors are read in more shapes: vLLM's error object inside a stream (it showed as "interrupted"), a top-level `message` and FastAPI's `detail` lists. A model name the server does not have and a 503 while the model loads get a hint.
+
+### Changed
+- Form mode lines up a control that is 1 to 60 twips out of line with a similar neighbour itself, instead of asking the AI for another round. A move that would cause any new layout problem is left to the AI.
+- A colour or look property that a control type does not have (ForeColor on a CommandButton, GridLines on a DataGrid) is a note in the preview, not a reason for another AI round. So are uneven gaps on their own: a title or a section break makes them uneven on purpose.
+- Form mode and the AI Wizard ask the AI again when a button they add has no Click procedure, or a button or menu item has an empty one.
+- A plural property name for a list (`TabCaptions`) is read as the property (`TabCaption`), and an SSTab given only its captions gets as many tabs. The control list shows TabStrip Tabs and StatusBar Panels as JSON lists, one item per tab or panel.
+- `tests-live/`: five AI Wizard tasks. Each builds a whole program from the wizard's own request, starts it, types numbers, nothing and nonsense into every box, and clicks every button.
+
 ## [0.14.1] - 2026-11-30
 
 ### Fixed

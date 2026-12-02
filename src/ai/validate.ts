@@ -143,6 +143,7 @@ const MIXUPS: Record<string, string> = {
   'optionbutton.text': 'Caption', 'form.text': 'Caption', 'textbox.caption': 'Text',
   'listbox.items': 'List or AddItem', 'combobox.items': 'List or AddItem',
   'checkbox.checked': 'Value', 'optionbutton.checked': 'Value',
+  'tabstrip.tab': 'SelectedItem.Index (1 for the first tab)', 'tabstrip.selectedtab': 'SelectedItem.Index (1 for the first tab)',
 };
 
 function editDistance(a: string, b: string): number {

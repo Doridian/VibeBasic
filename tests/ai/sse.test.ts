@@ -103,3 +103,15 @@ test('BrowserBackend: asks for usage and reports it, with cachedTokens when the 
   expect(JSON.parse((f.mock.calls[0] as any)[1].body).stream_options).toEqual({ include_usage: true });
   expect(readSseEvent(d({ choices: [], usage: { prompt_tokens: 5, completion_tokens: 1 } }).slice(6)).usage).toEqual({ promptTokens: 5, completionTokens: 1 });
 });
+
+test('server error texts: OpenAI, Ollama, vLLM stream error object, FastAPI detail; hints', async () => {
+  const { serverErrorText, serverErrorHint, readSseEvent } = await import('../../src/ai/sse');
+  expect(serverErrorText({ error: { message: 'boom' } })).toBe('boom');
+  expect(serverErrorText({ error: 'out of memory' })).toBe('out of memory');
+  expect(serverErrorText({ object: 'error', message: 'engine died', code: 500 })).toBe('engine died');
+  expect(serverErrorText({ detail: [{ loc: ['body', 'messages'], msg: 'field required' }] })).toBe('body.messages: field required');
+  expect(serverErrorText({ choices: [] })).toBeNull();
+  expect(readSseEvent('{"object":"error","message":"engine died"}').error).toBe('engine died');
+  expect(serverErrorHint(404, 'The model `nope` does not exist.')).toMatch(/Test Connection/);
+  expect(serverErrorHint(503, '')).toMatch(/loading/);
+});

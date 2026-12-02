@@ -173,10 +173,50 @@ fn map_send_error(e: &reqwest::Error, base_url: &str, timeout_secs: u64) -> Stri
 
 /// `error.message` (OpenAI / Ollama) or a plain string `error` from a JSON error body.
 fn body_message(body: &str) -> Option<String> {
-  let v: Value = serde_json::from_str(body).ok()?;
-  let e = v.get("error")?;
-  let m = e.get("message").and_then(Value::as_str).or_else(|| e.as_str())?.trim();
-  (!m.is_empty()).then(|| m.to_string())
+  value_message(&serde_json::from_str(body).ok()?)
+}
+
+/// The server's message in an error body or event (same rules as serverErrorText in src/ai/sse.ts): `error.message`,
+/// `error` as text, `{"object":"error","message"}` (vLLM in a stream), FastAPI's `detail` (text or a list of {loc, msg}).
+fn value_message(v: &Value) -> Option<String> {
+  let text = |x: Option<&Value>| x.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+  let e = v.get("error").filter(|e| !e.is_null());
+  if let Some(m) = e.and_then(|e| text(Some(e)).or_else(|| text(e.get("message")))) {
+    return Some(m);
+  }
+  if e.is_some() || is_error_object(v) {
+    if let Some(m) = text(v.get("message")) {
+      return Some(m);
+    }
+  }
+  if let Some(m) = text(v.get("detail")) {
+    return Some(m);
+  }
+  let parts: Vec<String> = v.get("detail").and_then(Value::as_array).into_iter().flatten().filter_map(|d| {
+    let msg = text(d.get("msg"))?;
+    let loc: Vec<String> = d.get("loc").and_then(Value::as_array).into_iter().flatten()
+      .map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).collect();
+    Some(if loc.is_empty() { msg } else { format!("{}: {msg}", loc.join(".")) })
+  }).take(3).collect();
+  (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+fn is_error_object(v: &Value) -> bool {
+  v.get("object").and_then(Value::as_str) == Some("error")
+}
+
+/// A hint after a server's error text, for the two errors with a clear remedy (as serverErrorHint in src/ai/sse.ts).
+fn error_hint(code: u16, message: &str) -> &'static str {
+  let m = message.to_lowercase();
+  let model_missing = m.contains("no such model") || m.contains("unknown model")
+    || (m.contains("model") && (m.contains("does not exist") || m.contains("not found")));
+  if model_missing {
+    " The model name is not on this server: open Tools > Options > AI and press Test Connection to pick one it has."
+  } else if code == 503 {
+    " The model may still be loading; try again in a minute."
+  } else {
+    ""
+  }
 }
 
 fn status_error(status: reqwest::StatusCode, url: &str, body: &str) -> String {
@@ -186,7 +226,12 @@ fn status_error(status: reqwest::StatusCode, url: &str, body: &str) -> String {
     return format!("The AI server refused the request ({code}). Check the API key.");
   }
   if let Some(m) = body_message(body) {
-    return format!("The AI server answered {status}: {m}");
+    let hint = error_hint(code, &m);
+    let sep = if hint.is_empty() || m.ends_with(['.', '!', '?']) { "" } else { "." };
+    return format!("The AI server answered {status}: {m}{sep}{hint}");
+  }
+  if code == 503 {
+    return format!("The AI server answered {status}.{}", error_hint(code, ""));
   }
   if code == 404 {
     return format!("The AI server answered 404 Not Found for {url}. Check the base URL. For Ollama it usually ends with /v1.");
@@ -523,8 +568,8 @@ async fn chat_stream_observed(
       if finish.as_deref() != Some("length") { finish = Some(f.to_string()); }
     }
     // Provider errors may carry final usage and termination metadata too.
-    if v.get("error").is_some_and(|e| !e.is_null()) {
-      return Err(body_message(payload).unwrap_or_else(unreadable));
+    if v.get("error").is_some_and(|e| !e.is_null()) || is_error_object(&v) {
+      return Err(value_message(&v).unwrap_or_else(unreadable));
     }
     let delta = v.pointer("/choices/0/delta");
     if let Some(calls) = delta.and_then(|d| d.get("tool_calls")).and_then(Value::as_array) {
@@ -601,8 +646,8 @@ fn reply_text(v: &Value) -> Result<String, String> {
   if finish == Some("length") {
     return Err(cut_off());
   }
-  if v.get("error").is_some_and(|e| !e.is_null()) {
-    return Err(body_message(&v.to_string()).unwrap_or_else(unreadable));
+  if v.get("error").is_some_and(|e| !e.is_null()) || is_error_object(v) {
+    return Err(value_message(v).unwrap_or_else(unreadable));
   }
   if finish.is_none() {
     return Err("The AI response was incomplete: no finish_reason was received.".to_string());
@@ -914,7 +959,7 @@ mod tests {
       then.status(500).json_body(json!({"error":"out of memory"}));
     });
     let e = chat(&server.url("/v1"), &None, "x", &msgs(), &None, &NONE).await.unwrap_err();
-    assert_eq!(e, "The AI server answered 404 Not Found: model \"x\" not found, try pulling it first");
+    assert_eq!(e, "The AI server answered 404 Not Found: model \"x\" not found, try pulling it first. The model name is not on this server: open Tools > Options > AI and press Test Connection to pick one it has.");
     let e = list_models(&server.url("/v1"), &None).await.unwrap_err();
     assert_eq!(e, "The AI server answered 500 Internal Server Error: out of memory");
   }
@@ -1356,7 +1401,7 @@ mod tests {
     });
     let (_, cb) = collect();
     let e = chat_stream(&server.url("/v1"), &None, "m", &msgs(), &None, &NONE, &cb, &no_usage).await.unwrap_err();
-    assert_eq!(e, "The AI server answered 404 Not Found: no such model");
+    assert_eq!(e, "The AI server answered 404 Not Found: no such model. The model name is not on this server: open Tools > Options > AI and press Test Connection to pick one it has.");
     let server2 = MockServer::start();
     server2.mock(|when, then| {
       when.any_request();
@@ -1451,5 +1496,23 @@ mod tests {
     assert!(task.await.unwrap_err().is_cancelled());
     // the cancel did not leave a stale entry behind
     assert!(streams.0.lock().unwrap().cancelled.is_empty());
+  }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+  use super::*;
+
+  #[test]
+  fn server_error_shapes() {
+    assert_eq!(value_message(&json!({"error":{"message":"boom"}})).as_deref(), Some("boom"));
+    assert_eq!(value_message(&json!({"error":"out of memory"})).as_deref(), Some("out of memory"));
+    assert_eq!(value_message(&json!({"object":"error","message":"engine died","code":500})).as_deref(), Some("engine died"));
+    assert_eq!(value_message(&json!({"detail":"Not Found"})).as_deref(), Some("Not Found"));
+    assert_eq!(value_message(&json!({"detail":[{"loc":["body","messages"],"msg":"field required"}]})).as_deref(), Some("body.messages: field required"));
+    assert_eq!(value_message(&json!({"choices":[]})), None);
+    assert!(error_hint(404, "The model `nope` does not exist.").contains("Test Connection"));
+    assert!(error_hint(503, "").contains("loading"));
+    assert_eq!(error_hint(400, "max_tokens too large"), "");
   }
 }

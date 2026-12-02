@@ -15,7 +15,7 @@ import { buildCodeRequest, buildFixRequest, buildFormRequest, type FixError } fr
 import { detectServer, isVisionError, withDetected } from './detect';
 import { effortFor, retryEffort } from './effort';
 import { renderFormImage } from './formImage';
-import { layoutProblems } from './layoutCheck';
+import { layoutProblems, snapNearMisses } from './layoutCheck';
 import { LoopWatch } from './loopDetect';
 import { addAiLogEntry, newAiRequestId, describeRequest, finishAiLogEntry, type AiLogEntry, type AiLogMode } from './aiLog';
 import { isProse, questionMode, showAnswer } from './answerDialog';
@@ -732,6 +732,8 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
     }
     // values the answer gave that could not be used (with the valid ones), placements that name no control, forms it cannot add
     problems.push(...parsed.issues ?? []);
+    // buttons and menu items the answer adds that do nothing (when it writes code at all)
+    if (parsed.codeText !== undefined) problems.push(...deadControls(parsed.ops, parsed.code ?? form.code));
     // the layout check of the proposed form: new problems of the controls the answer adds or changes (all of them when it resizes the form)
     let proposed: FormDef | null = null;
     try { proposed = applyFormOpsToClone(form, parsed); } catch { /* the preview reports it */ }
@@ -744,8 +746,20 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
       parsed = { ...parsed, ops: [...ops, { op: 'form', props: grow.props }], warnings: [...parsed.warnings, grow.note] };
       try { proposed = applyFormOpsToClone(form, parsed); } catch { proposed = null; }
     }
-    const layout = proposed ? layoutProblems(proposed, touchedNames(parsed.ops, proposed)).filter(p => !before.has(p.key)).map(p => p.text).slice(0, MAX_LAYOUT_PROBLEMS) : [];
+    // controls a few twips out of line with a sibling: lined up here, instead of a model round
+    const snaps = proposed ? snapNearMisses(proposed, touchedNames(parsed.ops, proposed)) : [];
+    if (snaps.length) {
+      const sets = snaps.map(sn => ({ op: 'set' as const, name: sn.control.name, index: sn.control.index, props: { [sn.prop]: sn.value } }));
+      const note = `Lined up ${snaps.map(sn => `${sn.control.index === null ? sn.control.name : `${sn.control.name}(${sn.control.index})`} with ${sn.to}`).join(', ')}.`;
+      parsed = { ...parsed, ops: [...parsed.ops, ...sets], warnings: [...parsed.warnings, note] };
+      try { proposed = applyFormOpsToClone(form, parsed); } catch { proposed = null; }
+    }
+    const found = proposed ? layoutProblems(proposed, touchedNames(parsed.ops, proposed)).filter(p => !before.has(p.key)).slice(0, MAX_LAYOUT_PROBLEMS) : [];
+    // uneven gaps alone are taste (a title or a section break makes them uneven on purpose): a note, unless a round runs anyway
+    const taste = found.filter(p => p.key.startsWith('gaps-')).map(p => p.text);
+    const layout = found.filter(p => !p.key.startsWith('gaps-')).map(p => p.text);
     problems.push(...layout);
+    if (problems.length) problems.push(...taste); else notes.push(...taste);
     return { result: { parsed, notes, problems, proposed, layout: layout.length > 0 }, jsonReason: null };
   };
   const pictureOf = async (f: FormDef): Promise<string | null> => { try { return await formPictures.render(f); } catch { return null; } };
@@ -767,6 +781,31 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
       catch (e) { await warn(doc, e instanceof Error ? e.message : String(e)); }
     }, { mode: 'form', structured: { responseFormat: FORM_RESPONSE_FORMAT, structuredOutputs: FORM_STRUCTURED_OUTPUTS },
       complaintPicture: !s.request || s.request.formPicture ? a => (a.layout && a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined });
+}
+
+/** CommandButtons the ops add whose Click procedure is missing, and buttons and menu items whose Click procedure has no
+ *  statements in `code`. A menu with items of its own, a separator and a WindowList menu need none. */
+export function deadControls(ops: Extract<ReturnType<typeof parseFormOps>, { ok: true }>['ops'], code: string): string[] {
+  const lines = code.split(/\r\n|\n|\r/);
+  const procs = new Map(listProcedures(code).map(p => [p.name.toLowerCase(), p]));
+  const adds = ops.filter((o): o is Extract<typeof o, { op: 'add' }> => o.op === 'add');
+  const parents = new Set(adds.flatMap(o => (o.type === 'Menu' && o.container ? [o.container.replace(/\(\d+\)$/, '').toLowerCase()] : [])));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const o of adds) {
+    const key = o.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (o.type === 'Menu' ? parents.has(key) || String(o.props.Caption ?? '').trim() === '-' || o.props.WindowList === true : o.type !== 'CommandButton') continue;
+    const p = procs.get(`${key}_click`);
+    const what = o.type === 'Menu' ? `The menu item ${o.name}` : `The button ${o.name}`;
+    // a missing one only for buttons: a menu bar asked for on its own may leave its items for later
+    if (!p) { if (o.type === 'CommandButton') out.push(`${what} has no ${o.name}_Click procedure, so it does nothing; add it to "code" (or leave the control out).`); }
+    else if (!lines.slice(p.line, Math.max(p.line, p.endLine - 1)).some(l => l.trim() && !/^(\s*'|\s*rem\b)/i.test(l))) {
+      out.push(`${o.name}_Click is empty; make it do what the request asks.`);
+    }
+  }
+  return out;
 }
 
 /** The lower-case names the ops add or change; every control's when they resize the form. */

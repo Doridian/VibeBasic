@@ -6,9 +6,10 @@ import { shortcutText } from '../src/model/menus';
 import { newMdiForm } from '../src/model/mdi';
 import { newControl, newForm, newProject } from '../src/model/controls';
 import type { ControlDef, ControlType, FormDef, ModuleDef, Project, PropValue } from '../src/model/types';
+import { defaultChoices, EXAMPLES, wizardPrompt, type WizardChoices } from '../src/ai/wizardDialog';
 import { APP, type Rt, type runtimeBackend } from './runtime';
 
-export type Category = 'code' | 'form' | 'error' | 'question';
+export type Category = 'code' | 'form' | 'error' | 'question' | 'wizard';
 export interface Step {
   /** The form or module whose window the request is made from. */
   item: string;
@@ -763,5 +764,116 @@ export const TASKS: Task[] = [
     project: () => project([newForm('Form1')]),
     steps: [{ item: 'Form1', view: 'code', prompt: 'How do I make an MDI app?' }],
     answerCheck: t => (/MDIForm|MDI form/i.test(t) && /MDIChild/i.test(t) ? null : 'does not mention MDIForm and MDIChild'),
+  },
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+// AI Wizard: a whole program from a description on an empty form, with the wizard's own request
+
+const wizard = (example: string, change: (c: WizardChoices) => void = () => {}): string => {
+  const c = defaultChoices();
+  c.description = EXAMPLES.find(e => e.label === example)!.text;
+  change(c);
+  return wizardPrompt(c);
+};
+const ref = (c: ControlDef) => (c.index === null || c.index === undefined ? c.name : `${c.name}(${c.index})`);
+/** A program the wizard built: it starts, and survives numbers, nothing and nonsense typed into every box and a click on
+ *  every button (except the ones that close it). Returns the failures. */
+async function smoke(rt: Rt, p: Project, values: string[] = ['12', '', 'abc']): Promise<string[]> {
+  const f: string[] = [];
+  noErrors(rt, f);
+  if (f.length) return f.map(x => `at start: ${x}`);
+  const form = formOf(p, p.startupForm) ?? p.forms[0];
+  const boxes = form.controls.filter(c => c.type === 'TextBox');
+  const buttons = form.controls.filter(c => c.type === 'CommandButton' && !/exit|close|quit|cancel|avslutt|lukk|avbryt|slett alt/i.test(caption(c)));
+  for (const v of values) {
+    for (const b of boxes) await rt.exec(`${form.name}.${ref(b)}.Text = "${v}"`);
+    for (const b of buttons) {
+      if (rt.ended) return f;
+      await rt.click(form.name, b.name, b.index ?? null);
+      if (rt.host.errors.length || rt.breaks) { noErrors(rt, f); return f.map(x => `with ${JSON.stringify(v)} in the boxes, clicking ${caption(b) || b.name}: ${x}`); }
+    }
+  }
+  return f;
+}
+const wizardInspect = (p: Project, min = 4): string[] => {
+  const form = formOf(p, p.startupForm) ?? p.forms[0];
+  const f: string[] = [];
+  if (form.controls.length < min) f.push(`only ${form.controls.length} controls`);
+  if (!/^\s*(Private |Public )?Sub \w+_(Click|Change|Load|Timer)\s*\(/im.test(form.code)) f.push('no event procedures');
+  return f;
+};
+/** All the texts the program shows (captions and text boxes), read at run time. */
+async function shownTexts(rt: Rt, p: Project): Promise<string[]> {
+  const form = formOf(p, p.startupForm) ?? p.forms[0];
+  const out: string[] = [];
+  for (const c of form.controls) {
+    if (c.type === 'Label') out.push(await rt.val(`${form.name}.${ref(c)}.Caption`));
+    else if (c.type === 'TextBox') out.push(await rt.val(`${form.name}.${ref(c)}.Text`));
+  }
+  return out;
+}
+
+export const WIZARD_TASKS: Task[] = [
+  {
+    id: 'w-tip', category: 'wizard', title: 'AI Wizard: tip calculator (default choices)',
+    project: () => project([newForm('Form1')]),
+    steps: [{ item: 'Form1', view: 'designer', prompt: wizard('Tip calculator') }],
+    inspect: p => wizardInspect(p),
+    async check(rt, p) {
+      const form = formOf(p, p.startupForm) ?? p.forms[0];
+      const boxes = form.controls.filter(c => c.type === 'TextBox');
+      const pick = (re: RegExp) => boxes.find(b => re.test(b.name));
+      const bill = pick(/bill|amount|total|sum/i), tip = pick(/tip|percent|pct/i), people = pick(/people|person|split|count|num/i);
+      const f: string[] = [];
+      if (bill && tip && people && bill !== tip && tip !== people) {
+        await rt.exec(`${form.name}.${ref(bill)}.Text = "100"`);
+        await rt.exec(`${form.name}.${ref(tip)}.Text = "15"`);
+        await rt.exec(`${form.name}.${ref(people)}.Text = "2"`);
+        const calc = form.controls.find(c => c.type === 'CommandButton' && /calc|beregn|compute|ok/i.test(`${c.name} ${caption(c)}`));
+        if (calc) await rt.click(form.name, calc.name, calc.index ?? null);
+        noErrors(rt, f);
+        const shown = (await shownTexts(rt, p)).join(' | ');
+        if (!/57[.,]5/.test(shown)) f.push(`100, 15 %, 2 people: no 57.50 per person shown (${shown.slice(0, 200)})`);
+      } else f.push(`could not tell the boxes apart: ${boxes.map(b => b.name).join(', ')}`);
+      if (f.length) return f;
+      return smoke(rt, p);
+    },
+  },
+  {
+    id: 'w-guess', category: 'wizard', title: 'AI Wizard: guess the number',
+    project: () => project([newForm('Form1')]),
+    steps: [{ item: 'Form1', view: 'designer', prompt: wizard('Guess the number') }],
+    inspect: p => wizardInspect(p, 3),
+    check: (rt, p) => smoke(rt, p, ['50', '', 'abc', '101']),
+  },
+  {
+    id: 'w-todo', category: 'wizard', title: 'AI Wizard: to-do list kept in a file', hard: true,
+    project: () => project([newForm('Form1')]),
+    steps: [{ item: 'Form1', view: 'designer', prompt: wizard('To-do list') }],
+    inspect: p => [...wizardInspect(p), ...(/\bOpen\b[^\n]*\bFor\b/i.test(formOf(p, p.startupForm).code) ? [] : ['no file kept'])],
+    check: (rt, p) => smoke(rt, p, ['Buy milk', '']),
+  },
+  {
+    id: 'w-stopwatch', category: 'wizard', title: 'AI Wizard: stopwatch with laps',
+    project: () => project([newForm('Form1')]),
+    steps: [{ item: 'Form1', view: 'designer', prompt: wizard('Stopwatch') }],
+    inspect: p => [...wizardInspect(p), ...(ofType(formOf(p, p.startupForm), 'Timer').length ? [] : ['no Timer'])],
+    check: (rt, p) => smoke(rt, p, ['']),
+  },
+  {
+    id: 'w-convert-nb', category: 'wizard', title: 'AI Wizard: unit converter in Norwegian, dark, menu and status line', hard: true,
+    project: () => project([newForm('Form1')]),
+    steps: [{ item: 'Form1', view: 'designer', prompt: wizard('Unit converter', c => { c.language = 'nb'; c.colours = 'dark'; c.checked = new Set([...c.checked, 'menu', 'status']); c.features = 4; }) }],
+    inspect(p) {
+      const form = formOf(p, p.startupForm), f = wizardInspect(p);
+      const bc = num(form.props.BackColor);
+      const lum = ((bc & 255) + ((bc >> 8) & 255) + ((bc >> 16) & 255)) / 3;
+      if (lum > 110) f.push(`form BackColor ${bc} is not dark`);
+      if (!form.controls.some(c => c.type === 'Menu')) f.push('no menu');
+      if (!form.controls.some(c => /[æøå]|Avslutt|Fil\b|Lengde|Vekt|Temperatur/i.test(caption(c)))) f.push('no Norwegian texts');
+      return f;
+    },
+    check: (rt, p) => smoke(rt, p, ['12', '', 'abc']),
   },
 ];

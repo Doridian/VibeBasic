@@ -192,3 +192,57 @@ test('MDI: the form op and the description know the MDI form; it takes only alig
   const child = parseFormOps(JSON.stringify({ ops: [{ op: 'form', props: { MDIChild: true } }] }), newForm('Form2'));
   expect(child.ok && child.ops).toEqual([{ op: 'form', props: { MDIChild: true } }]);
 });
+
+test('a design-time Font from FontBold/FontSize or a whole Font, keeping what is not given', () => {
+  const { p } = setup();
+  const r = parseFormOps(JSON.stringify({ ops: [
+    { op: 'add', type: 'Label', name: 'lblTitle', props: { Caption: 'Tip', FontBold: true, FontSize: 14 } },
+    { op: 'set', name: 'Text1', props: { Font: { Name: 'Arial', Size: '12', Bold: 1 } } },
+    { op: 'set', name: 'Label1', props: { Font: 'Courier New, 10, Italic' } },
+  ] }), p.forms[0]) as any;
+  expect(r.ok).toBe(true);
+  expect(r.issues ?? []).toEqual([]);
+  expect(r.ops[0].props.Font).toMatchObject({ name: 'MS Sans Serif', size: 14, bold: true, italic: false });
+  expect(r.ops[0].props.FontBold).toBeUndefined();
+  expect(r.ops[1].props.Font).toMatchObject({ name: 'Arial', size: 12, bold: true });
+  expect(r.ops[2].props.Font).toMatchObject({ name: 'Courier New', size: 10, italic: true, bold: false });
+  const bad = parseFormOps('{"ops":[{"op":"set","name":"Text1","props":{"FontSize":"huge"}}]}', p.forms[0]) as any;
+  expect(bad.issues?.[0] ?? bad.raw).toMatch(/FontSize/);
+});
+
+test('a colour the type lacks is a note, not a problem for the repair round', () => {
+  const r = parseFormOps('{"ops":[{"op":"add","type":"CommandButton","name":"cmdGo","props":{"Caption":"Go","ForeColor":255}}]}', setup().p.forms[0]) as any;
+  expect(r.ok).toBe(true);
+  expect(r.warnings.join()).toMatch(/ForeColor/);
+  expect(r.issues ?? []).toEqual([]);
+});
+
+test('WindowList on an empty sub-item goes to its top-level menu', () => {
+  const p = newProject();
+  const mdi = newMdiForm('MDIForm1');
+  p.forms.push(mdi);
+  const r = parseFormOps(JSON.stringify({ ops: [
+    { op: 'menu', name: 'mnuWindow', caption: '&Window', parent: null },
+    { op: 'menu', name: 'mnuCascade', caption: '&Cascade', parent: 'mnuWindow' },
+    { op: 'menu', name: 'mnuWindowList', caption: '', parent: 'mnuWindow', index: 0 },
+  ] }), mdi) as any;
+  expect(r.ok).toBe(true);
+  expect(r.ops.filter((o: any) => o.op === 'add').map((o: any) => o.name)).toEqual(['mnuWindow', 'mnuCascade']);
+  expect(r.ops.some((o: any) => o.op === 'set' && o.name === 'mnuWindow' && o.props.WindowList === true)).toBe(true);
+  const after = applyFormOpsToClone(mdi, r);
+  expect(after.controls.find(c => c.name === 'mnuWindow')?.props.WindowList).toBe(true);
+});
+
+test('a colour as RGB(r, g, b) or #RRGGBB text is converted to the VB6 BGR Long', () => {
+  const r = parseFormOps('{"ops":[{"op":"form","props":{"BackColor":"RGB(43, 43, 43)"}},{"op":"set","name":"Text1","props":{"BackColor":"#FF0000","ForeColor":"RGB(0, 0, 255)"}}]}', setup().p.forms[0]) as any;
+  expect(r.ok).toBe(true);
+  expect(r.ops[0].props.BackColor).toBe(43 + 43 * 256 + 43 * 65536);
+  expect(r.ops[1].props).toMatchObject({ BackColor: 255, ForeColor: 16711680 });
+});
+
+test('SSTab TabCaptions (plural) is TabCaption, and the captions set the number of tabs', () => {
+  const r = parseFormOps('{"ops":[{"op":"add","type":"SSTab","name":"SSTab1","props":{"TabCaptions":["General","Advanced"]}}]}', setup().p.forms[0]) as any;
+  expect(r.ok).toBe(true);
+  expect(r.issues ?? []).toEqual([]);
+  expect(r.ops[0].props).toMatchObject({ TabCaption: ['General', 'Advanced'], Tabs: 2 });
+});

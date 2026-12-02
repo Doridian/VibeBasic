@@ -133,3 +133,22 @@ test('a picture refused with a 5xx is not retried as transient: it goes again at
   expect(b.aiChat).toHaveBeenCalledTimes(2);
   expect(pictures(sent(b, 1))).toHaveLength(0);
 });
+
+test('uneven gaps alone are a note in the preview, not a check round; with another problem they go along', async () => {
+  // three labels in a column with gaps 120 and 600: the gaps rule fires, nothing else does
+  const GAPS = '{"ops":[{"op":"form","props":{"Height":6000}},'
+    + '{"op":"add","type":"Label","name":"lblA","props":{"Caption":"A","Left":240,"Top":1200,"Width":1200,"Height":255}},'
+    + '{"op":"add","type":"Label","name":"lblB","props":{"Caption":"B","Left":240,"Top":1575,"Width":1200,"Height":255}},'
+    + '{"op":"add","type":"Label","name":"lblC","props":{"Caption":"C","Left":240,"Top":2430,"Width":1200,"Height":255}}]}';
+  const b = fakeBackend({ model: 'gaps-only' }, async () => GAPS);
+  const s = designer();
+  const p = askAi(s, b, { codeWindowFor: () => null });
+  await vi.waitFor(() => expect(document.querySelector('.ai-prompt')).toBeTruthy());
+  (document.querySelector('.ai-prompt') as HTMLTextAreaElement).value = 'add three labels';
+  btn('Ask AI')!.click();
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  expect(text()).toMatch(/gaps between lblA, lblB, lblC/);
+  btn('Cancel')!.click();
+  await p;
+  expect(b.aiChat).toHaveBeenCalledTimes(1);
+});

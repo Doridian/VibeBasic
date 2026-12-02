@@ -13,7 +13,7 @@ const NOTE = /^(Ignored|Renamed|Sizes for|Kept|Later changes|Made the form|Put t
 
 // success per category and thinking level (capability probes left out)
 out.push('## Success per category', '');
-const cats = ['code', 'form', 'error', 'question'];
+const cats = ['code', 'form', 'error', 'question', 'wizard'];
 out.push(table(['category', ...levels.map(l => `${l}: ok / runs`), ...levels.map(l => `${l}: proposal or answer`)],
   cats.map(c => [c,
     ...levels.map(l => { const rs = recs.filter(r => r.category === c && r.thinking === l && !r.gap); return `${rs.filter(r => r.success).length} / ${rs.length} (${pct(rs.filter(r => r.success).length, rs.length)})`; }),

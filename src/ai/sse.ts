@@ -81,6 +81,36 @@ export class SseParser {
 
 export const SSE_DONE = '[DONE]';
 
+/** The message of an error body or event: `error.message` (OpenAI, vLLM), `error` as text (Ollama), `{"object":"error",
+ *  "message"}` (vLLM in a stream), FastAPI's `detail` (text, or a list of {loc, msg}). Null when there is none. */
+export function serverErrorText(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const text = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+  const e = o.error;
+  const fromError = text(e) ?? (e && typeof e === 'object' ? text((e as Record<string, unknown>).message) : null);
+  if (fromError) return fromError;
+  if (o.object === 'error' || (e !== undefined && e !== null)) { const m = text(o.message); if (m) return m; }
+  if (text(o.detail)) return text(o.detail);
+  if (Array.isArray(o.detail)) {
+    const parts = o.detail.flatMap(d => {
+      if (!d || typeof d !== 'object') return [];
+      const { loc, msg } = d as { loc?: unknown; msg?: unknown };
+      const m = text(msg);
+      return m ? [Array.isArray(loc) && loc.length ? `${loc.join('.')}: ${m}` : m] : [];
+    });
+    if (parts.length) return parts.slice(0, 3).join('; ');
+  }
+  return null;
+}
+
+/** A hint after a server's error text, for the two that have a clear remedy. */
+export function serverErrorHint(status: number, message: string): string {
+  if (/model\b.*\b(does not exist|not found)|no such model|unknown model/i.test(message)) return ' The model name is not on this server: open Tools > Options > AI and press Test Connection to pick one it has.';
+  if (status === 503) return ' The model may still be loading; try again in a minute.';
+  return '';
+}
+
 /** The pieces carried by one event payload, the finish reason, or an error message from the server. */
 export function readSseEvent(payload: string): { deltas: { kind: AiDeltaKind; text: string }[]; finish?: string; error?: string; done?: boolean; usage?: AiUsage; requestId?: string; toolCalls?: AiToolCallDelta[] } {
   const p = payload.trim();
@@ -88,9 +118,8 @@ export function readSseEvent(payload: string): { deltas: { kind: AiDeltaKind; te
   let v: any;
   try { v = JSON.parse(p); } catch { return { deltas: [] }; }
   let error: string | undefined;
-  if (v && v.error !== undefined && v.error !== null) {
-    const m = typeof v.error === 'string' ? v.error : v.error?.message;
-    error = typeof m === 'string' && m.trim() ? m.trim() : 'The AI server sent an answer VibeBasic could not read.';
+  if (v && ((v.error !== undefined && v.error !== null) || v.object === 'error')) {
+    error = serverErrorText(v) ?? 'The AI server sent an answer VibeBasic could not read.';
   }
   const choice = v?.choices?.[0];
   const d = choice?.delta;

@@ -233,3 +233,10 @@ test('#12 the system prompt never says a class that New and CreateObject make do
     expect(sys).not.toMatch(new RegExp(`(no|not|never)\\s+(New\\s+)?${c.replace('.', '\\.')}\\b`, 'i'));
   }
 });
+test('strip thinking: a lone </think> opened by the chat template, several blocks, unclosed, and <think> inside the answer', () => {
+  expect(stripThinking('Let me think. Use MsgBox.\n</think>\n\n```vb\nMsgBox "Hi"\n```')).toBe('```vb\nMsgBox "Hi"\n```');
+  expect(stripThinking('<think>a</think> <think>b</think>Svar')).toBe('Svar');
+  expect(stripThinking('<think>still going')).toBe('');
+  expect(stripThinking('Label1.Caption = "<think>"')).toBe('Label1.Caption = "<think>"');
+  expect(stripThinking('<think>x</think>s = "</think>"')).toBe('s = "</think>"');
+});

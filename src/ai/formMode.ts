@@ -3,8 +3,8 @@
 // Relative placement ("place" on add and set, "arrange", "autosize") is resolved to absolute Left/Top/Width/Height while parsing, in op order.
 import { setCodeCmd, addControlsCmd, compositeCmd, deleteControlsCmd, setPropertyCmd, type Command } from '../model/commands';
 import { addComponentsCmd } from '../model/components';
-import { CONTROL_TYPES, getPropDef, newControl, nextDefaultName, validateName, type PropDef } from '../model/controls';
-import type { ControlDef, ControlType, FormDef, Project, PropValue } from '../model/types';
+import { CONTROL_TYPES, FONT_ALIASES, getPropDef, newControl, nextDefaultName, validateName, type PropDef } from '../model/controls';
+import type { ControlDef, ControlType, FontValue, FormDef, Project, PropValue } from '../model/types';
 import { absoluteRect, sizeOf } from '../ide/designerLogic';
 import { formClientTwips, isDocked, isLine } from '../model/geometry';
 import { SHORTCUT_LABELS, hasMenuBar, isMenu, shortcutValue } from '../model/menus';
@@ -222,6 +222,14 @@ function splitName(raw: string): { name: string; index: number | null } {
 function toValue(def: NonNullable<ReturnType<typeof getPropDef>>, v: unknown): PropValue | undefined {
   if (v === null || v === undefined) return undefined;
   if (def.kind === 'list' && Array.isArray(v)) return v.every(x => typeof x === 'string') ? (v as string[]) : undefined;
+  // a colour as "RGB(43, 43, 43)" or "#2B2B2B": the model need not do the BGR arithmetic (it got dark grey wrong as red)
+  if (def.kind === 'color' && typeof v === 'string') {
+    const rgb = /^\s*RGB\s*\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)\s*$/i.exec(v) ?? /^\s*#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\s*$/i.exec(v);
+    if (rgb) {
+      const [r, g, b] = rgb.slice(1).map(x => (/^\d+$/.test(x) && !v.includes('#') ? Number(x) : parseInt(x, 16)));
+      return r <= 255 && g <= 255 && b <= 255 ? r + g * 256 + b * 65536 : undefined;
+    }
+  }
   let text: string;
   // 1 / 0 (and "1") for a Boolean: True / False (-1 and "0" parse as they are)
   if (def.kind === 'bool' && (v === 1 || v === '1')) return true;
@@ -257,12 +265,66 @@ function tabsAsCaptions(v: unknown): string[] | null {
 /** Messages of parsing: `warn` only shows one in the preview, `drop` also makes it a problem for the check-and-fix round. */
 interface Report { warn(msg: string): void; drop(msg: string): void }
 
-function parseProps(type: ControlType, rawProps: unknown, owner: string, r: Report): Record<string, PropValue> {
+/** Looks only: dropping one leaves a working form. */
+const COSMETIC = new Set(['forecolor', 'backcolor', 'bordercolor', 'fillcolor', 'appearance', 'backstyle', 'tooltiptext', 'gridlines', 'gridcolor',
+  'rowselectors', 'showgrid', 'flatstyle', 'flat', 'gridlinestyle']);
+const FONT_KEYS: Record<string, keyof FontValue> = {
+  ...Object.fromEntries(Object.entries(FONT_ALIASES).map(([k, v]) => [k.toLowerCase(), v])),
+  name: 'name', size: 'size', bold: 'bold', italic: 'italic', underline: 'underline', strikethrough: 'strikethrough', strikethru: 'strikethrough',
+};
+const isFontValue = (v: unknown): v is FontValue => isObj(v) && typeof v.name === 'string' && typeof v.size === 'number';
+/** One font field from the answer (FontBold: true, "size": "12"), or undefined when the value does not fit. */
+function fontField(key: keyof FontValue, v: unknown): string | number | boolean | undefined {
+  if (key === 'name') return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+  if (key === 'size') { const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN; return n >= 1 && n <= 2048 ? n : undefined; }
+  if (typeof v === 'boolean') return v;
+  if (v === 1 || v === -1 || /^(1|-1|true)$/i.test(String(v))) return true;
+  if (v === 0 || /^(0|false)$/i.test(String(v))) return false;
+  return undefined;
+}
+/** A Font given as a whole: {"Name":"Arial","Size":12,"Bold":true} or "Arial, 12, Bold". */
+function fontPatch(v: unknown): Partial<FontValue> | undefined {
+  const out: Partial<FontValue> = {};
+  if (isObj(v)) {
+    for (const [k, x] of Object.entries(v)) {
+      const key = FONT_KEYS[k.toLowerCase()];
+      const val = key ? fontField(key, x) : undefined;
+      if (key && val !== undefined) (out as Record<string, unknown>)[key] = val;
+    }
+  } else if (typeof v === 'string') {
+    for (const part of v.split(/[,;]/).map(s => s.trim()).filter(Boolean)) {
+      if (/^\d+(\.\d+)?(pt)?$/i.test(part)) out.size = parseFloat(part);
+      else if (/^(bold|italic|underline|strikethrough|strikethru)$/i.test(part)) (out as Record<string, unknown>)[FONT_KEYS[part.toLowerCase()]] = true;
+      else if (/^(regular|normal)$/i.test(part)) out.bold = false;
+      else out.name = part;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** `font`: the Font the owner has now (a "set"), so FontBold alone keeps its name and size. */
+function parseProps(type: ControlType, rawProps: unknown, owner: string, r: Report, font?: PropValue): Record<string, PropValue> {
   const out: Record<string, PropValue> = {};
   if (!isObj(rawProps)) return out;
+  // VB6 sets the Font at design time; the answer may give it whole (Font) or by its parts (FontBold, FontSize ...)
+  const fontDef = getPropDef(type, 'Font');
+  let fontAt: Partial<FontValue> | null = null;
   for (const [k, v] of Object.entries(rawProps)) {
     if (k.toLowerCase() === 'name' || k.toLowerCase() === 'index') continue;
-    const def = getPropDef(type, k);
+    if (fontDef?.kind === 'font' && fontDef.designTime && (k.toLowerCase() === 'font' || k in FONT_ALIASES || k.toLowerCase() in FONT_KEYS && /^font/i.test(k))) {
+      const key = FONT_KEYS[k.toLowerCase()];
+      const patch = k.toLowerCase() === 'font' ? fontPatch(v) : key ? (fontField(key, v) === undefined ? undefined : { [key]: fontField(key, v) }) : undefined;
+      if (patch) fontAt = { ...(fontAt ?? {}), ...patch };
+      else r.drop(`Ignored invalid value ${shownValue(v)} for ${k} on ${owner} (${k.toLowerCase() === 'font' ? 'e.g. {"Name":"Arial","Size":12,"Bold":true}' : key === 'size' ? 'a point size like 12' : key === 'name' ? 'a font name' : 'True or False'}).`);
+      continue;
+    }
+    // a plural for a property's own name (TabCaptions for TabCaption)
+    const def = getPropDef(type, k) ?? (/s$/i.test(k) && getPropDef(type, k.slice(0, -1))?.kind === 'list' ? getPropDef(type, k.slice(0, -1)) : undefined);
+    if (!def && COSMETIC.has(k.toLowerCase())) {
+      // a colour the type does not have (ForeColor on a CommandButton): only a note, not worth a repair round
+      r.warn(`Ignored ${k} on ${owner}: a ${type} has no ${k}.`);
+      continue;
+    }
     if (!def) {
       r.drop(`Ignored unknown property ${k} on ${type}.${k.toLowerCase() === 'tab' ? ' A control goes on a tab of an SSTab with "tab" in its add op (beside "container"), not in "props".' : ''}`);
       continue;
@@ -282,6 +344,12 @@ function parseProps(type: ControlType, rawProps: unknown, owner: string, r: Repo
       continue;
     }
     out[def.name] = val;
+  }
+  // SSTab captions without a count: as many tabs as captions
+  if (type === 'SSTab' && Array.isArray(out.TabCaption) && out.Tabs === undefined && out.TabCaption.length) out.Tabs = out.TabCaption.length;
+  if (fontAt && fontDef) {
+    const base = isFontValue(font) ? font : isFontValue(fontDef.default) ? fontDef.default : { name: 'MS Sans Serif', size: 8, bold: false, italic: false, underline: false };
+    out.Font = { ...base, ...fontAt };
   }
   return out;
 }
@@ -359,7 +427,7 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
     if (copy) { repeated++; continue; }
     seen.add(key);
     if (kind === 'form') {
-      const props = parseProps('Form', propsOf(raw), form.name, r);
+      const props = parseProps('Form', propsOf(raw), form.name, r, work.props?.Font ?? form.props.Font);
       for (const k of Object.keys(props)) {
         if (!formHasProp(form, k)) { delete props[k]; r.drop(`Ignored ${k}: ${form.mdi ? 'an MDI form' : 'a form that is not the MDI form'} has no ${k}.`); }
       }
@@ -384,6 +452,17 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
       if (index === null && typeof raw.index === 'number' && raw.index >= 0) index = Math.floor(raw.index);
       if (!validateName(name) || clashes(name, index, 'Menu')) { r.drop(`Ignored menu ${label(name, index)}: the name is not valid or taken.`); continue; }
       const props = parseProps('Menu', rawProps, label(name, index), r);
+      // WindowList belongs on a top-level menu: an empty item "mnuWindowList" (or WindowList on a sub-item) means its top menu
+      let top = parent;
+      while (top?.parentId) top = work.controls.find(c => c.id === top!.parentId);
+      const emptyCaption = props.Caption === undefined || String(props.Caption).trim() === '';
+      if (top && (props.WindowList === true || (emptyCaption && /windowlist/i.test(name)))) {
+        top.props.WindowList = true;
+        ops.push({ op: 'set', name: top.name, index: top.index, props: { WindowList: true } });
+        warnings.push(`Set WindowList on the top-level menu ${label(top.name, top.index)}${emptyCaption ? ` instead of adding the empty item ${label(name, index)}` : ''}.`);
+        if (emptyCaption) continue;
+        delete props.WindowList;
+      }
       if (props.Caption === undefined) props.Caption = name;
       const added = newControl(work, 'Menu', { left: 0, top: 0 }, parent?.id ?? null);
       Object.assign(added, { name, index });
@@ -430,7 +509,7 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
         const parent = find(splitName(raw.container).name, splitName(raw.container).index)[0];
         // a Menu goes in a menu, any other control in a container
         if (parent && (type === 'Menu' ? isMenu(parent) : CONTROL_TYPES[parent.type].isContainer)) container = label(parent.name, parent.index);
-        else r.drop(`Ignored unknown container ${raw.container} for ${name}${parent ? `: a ${parent.type} holds no controls (use a Frame, PictureBox or SSTab)` : ''}.`);
+        else r.drop(`Ignored unknown container ${raw.container} for ${name}${parent ? `: a ${parent.type} holds no controls (use a Frame, PictureBox or SSTab)${parent.type === 'TabStrip' ? `. With a TabStrip, put one Frame per tab on the form itself (container null) over the TabStrip's lower part, and show the Frame of ${parent.name}.SelectedItem.Index in ${parent.name}_Click` : ''}` : ''}.`);
       }
       const parent = container ? find(splitName(container).name, splitName(container).index)[0] : undefined;
       if (form.mdi && !parent && !mdiAllows(type)) {
@@ -467,7 +546,7 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
         work.controls = work.controls.filter(c => !gone.has(c.id));
         ops.push({ op: 'delete', name: targets[0].name, index: s.index });
       } else {
-        const props = parseProps(targets[0].type, propsOf(raw), label(targets[0].name, s.index), r);
+        const props = parseProps(targets[0].type, propsOf(raw), label(targets[0].name, s.index), r, targets[0].props.Font);
         for (const t of targets) Object.assign(t.props, props);
         if (raw.place !== undefined && targets.length > 1) {
           // a whole control array: its members in a column (in their current order) placed as one block

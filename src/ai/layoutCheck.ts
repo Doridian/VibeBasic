@@ -188,3 +188,58 @@ export function layoutProblems(form: FormDef, only?: Set<string>): LayoutProblem
   }
   return problems;
 }
+
+/** One move that lines a control up with a sibling it nearly lines up with (see snapNearMisses). */
+export interface Snap { control: ControlDef; prop: 'Left' | 'Top'; value: number; to: string }
+
+/**
+ * The near-misses of the 'row' and 'column' rules (similar siblings in one row or column, 1 to 60 twips apart) resolved here,
+ * without a model round: the control in `only` (the answer touched it) moves to its sibling's Top or Left. A move that would
+ * make any new layout problem (an overlap, a control past its container, a new near-miss) is left out; the rule then still reports it.
+ */
+export function snapNearMisses(form: FormDef, only?: Set<string>): Snap[] {
+  const isTouched = (c: ControlDef) => !only || only.has(c.name.toLowerCase()) || only.has(nameOf(c).toLowerCase());
+  const snaps: Snap[] = [];
+  const moved = new Set<string>();
+  const sib = new Map<string, ControlDef[]>();
+  for (const c of form.controls) {
+    const td = CONTROL_TYPES[c.type];
+    if (td.invisibleAtRuntime || isLine(c) || c.type === 'Shape' || c.type === 'Menu' || c.props.Visible === false || isDocked(c)) continue;
+    const key = `${c.parentId ?? ''}|${c.tab ?? 0}|${GROUP[c.type] ?? c.type}`;
+    sib.set(key, [...(sib.get(key) ?? []), c]);
+  }
+  const rect = (c: ControlDef) => ({ left: Number(c.props.Left) || 0, top: Number(c.props.Top) || 0, ...sizeOf(c) });
+  for (const list of sib.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const pair = [list[i], list[j]];
+        const a = rect(pair[0]), b = rect(pair[1]);
+        const ox = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
+        const oy = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
+        if (ox > 0 && oy > 0) continue;
+        const dl = Math.abs(a.left - b.left), dt = Math.abs(a.top - b.top);
+        const prop = ox > 0 && dl >= 1 && dl <= 60 ? 'Left' : oy > 0 && dt >= 1 && dt <= 60 ? 'Top' : null;
+        if (!prop) continue;
+        // move the one the answer touched (the later one if both), never one already moved
+        const mover = [pair[1], pair[0]].find(c => isTouched(c) && !moved.has(c.id));
+        if (!mover) continue;
+        const anchor = mover === pair[0] ? pair[1] : pair[0];
+        snaps.push({ control: mover, prop, value: Number(anchor.props[prop]) || 0, to: nameOf(anchor) });
+        moved.add(mover.id);
+      }
+    }
+  }
+  if (!snaps.length) return [];
+  // keep only the moves that make no new problem of another kind
+  const before = new Set(layoutProblems(form).map(p => p.key));
+  const clone = structuredClone(form);
+  const keep: Snap[] = [];
+  for (const s of snaps) {
+    const c = clone.controls.find(x => x.id === s.control.id)!;
+    const old = c.props[s.prop];
+    c.props[s.prop] = s.value;
+    const worse = layoutProblems(clone).some(p => !before.has(p.key));
+    if (worse) c.props[s.prop] = old; else keep.push(s);
+  }
+  return keep;
+}
