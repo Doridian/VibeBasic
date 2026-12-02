@@ -6,6 +6,10 @@ All notable changes to VibeBasic. Format follows Keep a Changelog.
 
 ### Added
 - **IntelliSense with explanations**, as in VB6, written for people learning to program. List Members after a dot (controls, forms, your classes and Types, Collection, the FileSystemObject and ADO objects, App, Screen, Printer, Debug and more), List Constants after `=` and at arguments that take constants (`MsgBox "Hi", vbYesNo`), the types after `As`, and Complete Word (Ctrl+Space; Alt+Esc on a Mac). Each option shows a one-line explanation beside the list. Parameter Info shows a call's signature above the line with the current parameter in bold and what the call does below it, for built-ins, statements, control methods and your own Subs and Functions. Quick Info (hover, or Ctrl+Shift+I outside a call) tells what a name is: a variable's type and the line it is declared on, a procedure's parameters, a built-in's explanation, a constant's value. In break mode the data tip with the value wins. Edit menu: List Members (Ctrl+J), Quick Info and Parameter Info (Ctrl+Shift+I), Complete Word; Tools > Options > Editor: Auto List Members and Auto Quick Info. Ctrl+I stays Ask AI.
+- The VB6 constants for many control properties that VibeBasic lacked, such as `vbMaximized`, `vbBSNone`, `vbCenter`, `vbStartUpScreen`, `vbTransparent` and `vbOpaque`, so code copied from VB6 runs unchanged.
+
+### Fixed
+- Text in a bigger font gets a taller line, so it is no longer cut off at the top and bottom. A Label with an 18 point title kept the 13 px line of MS Sans Serif 8, and its text looked too big and out of place in its box. This applies to labels, text fields, list rows and a Frame's caption.
 
 ## [0.15.0] - 2026-12-02
 
