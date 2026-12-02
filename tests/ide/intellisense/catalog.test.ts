@@ -48,6 +48,12 @@ describe('the catalogue of built-in functions and statements', () => {
     expect(builtin('NoSuchThing')).toBeUndefined();
   });
 
+  test('the Mid statement is found as "Mid =", and Mid is still the function', () => {
+    expect(signatureText(builtin('Mid =')!)).toBe('Mid(StringVar, Start, [Length]) = String');
+    expect(builtin('Mid =')!.kind).toBe('statement');
+    expect(builtin('Mid')!.kind).toBe('function');
+  });
+
   test('signatureText writes VB6 style', () => {
     expect(signatureText(builtin('Mid')!)).toBe('Mid(String, Start, [Length]) As String');
     expect(signatureText(builtin('MsgBox')!)).toMatch(/^MsgBox\(Prompt, \[Buttons As VbMsgBoxStyle = vbOKOnly\], \[Title\]/);

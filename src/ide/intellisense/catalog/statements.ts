@@ -23,6 +23,7 @@ export const STATEMENTS: Entry[] = [
   st('Name', 'Name OldPathName As NewPathName', 'OldPathName, NewPathName', 'Renames or moves a file or folder.'),
   st('LSet', 'LSet StringVar = String', 'StringVar, String', 'Puts a text into a text variable, padded or cut on the right to the same length.'),
   st('RSet', 'RSet StringVar = String', 'StringVar, String', 'Puts a text into a text variable, padded or cut on the left to the same length.'),
+  st('Mid =', 'Mid(StringVar, Start, [Length]) = String', 'StringVar, Start, [Length]', 'Replaces part of a text variable with another text, without changing its length.'),
   // ---- declarations ----
   st('Dim', 'Dim [WithEvents] VarName[(Subscripts)] [As [New] Type] [, ...]', 'VarName, [Type]', 'Declares variables or arrays and their types.'),
   st('Static', 'Static VarName[(Subscripts)] [As Type] [, ...]', 'VarName, [Type]', 'Declares a variable inside a procedure that keeps its value between calls.'),
