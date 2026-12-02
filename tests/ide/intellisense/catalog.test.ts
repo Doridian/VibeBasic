@@ -2,9 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { BUILTINS, CANONICAL_NAMES, CONSTANTS } from '../../../src/lang/builtins';
 import { CONTROL_TYPES } from '../../../src/model/controls';
 import type { ControlType } from '../../../src/model/types';
-import { allConstants, constantGroup, constantGroupOfProperty } from '../../../src/ide/intellisense/catalog';
 import { homeGroupIds, unclaimedConstants } from '../../../src/ide/intellisense/catalog/constants';
-import { BUILTIN_TYPES, KEYWORDS, allBuiltins, builtin, signatureText } from '../../../src/ide/intellisense/catalog';
+import { BUILTIN_TYPES, KEYWORDS, allBuiltins, allConstants, builtin, constantGroup, constantGroupOfProperty, signatureText } from '../../../src/ide/intellisense/catalog';
 
 describe('the catalogue of built-in functions and statements', () => {
   test('every built-in the interpreter has is in the catalogue, with an explanation of at most 100 characters', () => {
@@ -128,9 +127,11 @@ describe('the constant groups', () => {
       .toEqual(['vbBSNone', 'vbFixedSingle', 'vbSizable', 'vbFixedDialog', 'vbFixedToolWindow', 'vbSizableToolWindow']);
     expect(constantGroupOfProperty('Label', 'Alignment')).toBe('alignment');
     expect(constantGroupOfProperty('Form', 'Caption')).toBeUndefined();
-    // a value VB6 names nothing for is its number with the label of the Properties window
     const back = constantGroup(constantGroupOfProperty('Label', 'BackStyle')!)!.constants;
-    expect(back.map(c => [c.name, c.info])).toEqual([['0', 'Transparent'], ['1', 'Opaque']]);
+    expect(back.map(c => c.name)).toEqual(['vbTransparent', 'vbOpaque']);
+    // a value VB6 names nothing for is its number with the Properties window label
+    const shortcut = constantGroup(constantGroupOfProperty('Menu', 'Shortcut')!)!.constants;
+    expect([shortcut[1].name, shortcut[1].info]).toEqual(['1', 'Ctrl+A']);
   });
 
   test("the built-ins' constant parameters name existing groups", () => {

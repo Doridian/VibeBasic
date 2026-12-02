@@ -355,13 +355,15 @@ vbFixedDialog A dialog box border; the size cannot be changed
 vbFixedToolWindow A tool window with a small title bar; the size cannot be changed
 vbSizableToolWindow A tool window with a small title bar that can be resized` },
   { id: 'shape-border-style', info: 'BorderStyle of a Shape or Line', lines: `
-vbBSTransparent No line is drawn
+vbTransparent No line is drawn (also: the control shows what is behind it)
 vbBSSolid A solid line
 vbBSDash A dashed line
 vbBSDot A dotted line
 vbBSDashDot A line of alternating dashes and dots
 vbBSDashDotDot A line of a dash and two dots, repeated
 vbBSInsideSolid A solid line inside the edge of the shape` },
+  { id: 'back-style', info: 'BackStyle: whether the control hides what is behind it', lines: `
+vbOpaque The control hides what is behind it (vbTransparent is its opposite)` },
   { id: 'startup-position', info: 'StartUpPosition: where the form first appears', lines: `
 vbStartUpManual The position set with Left and Top
 vbStartUpOwner The centre of the owner form
@@ -475,11 +477,12 @@ const NAMED_VALUES: Record<string, string> = {
   'Alignment:0,1,2': 'vbLeftJustify vbRightJustify vbCenter',
   'Alignment:0,1': 'vbLeftJustify vbRightJustify',
   'Alignment:0,1,2,3,4,5,6,7,8': 'ssLeftTop ssLeftMiddle ssLeftBottom ssRightTop ssRightMiddle ssRightBottom ssCenterTop ssCenterMiddle ssCenterBottom',
+  'BackStyle:0,1': 'vbTransparent vbOpaque',
   'BOFAction:0,1': 'vbBOFActionMoveFirst vbBOFActionBOF',
   'EOFAction:0,1,2': 'vbEOFActionMoveLast vbEOFActionEOF vbEOFActionAddNew',
   'BorderStyle:0,1,2,3,4,5': 'vbBSNone vbFixedSingle vbSizable vbFixedDialog vbFixedToolWindow vbSizableToolWindow',
   'BorderStyle:0,1': 'vbBSNone vbFixedSingle',
-  'BorderStyle:0,1,2,3,4,5,6': 'vbBSTransparent vbBSSolid vbBSDash vbBSDot vbBSDashDot vbBSDashDotDot vbBSInsideSolid',
+  'BorderStyle:0,1,2,3,4,5,6': 'vbTransparent vbBSSolid vbBSDash vbBSDot vbBSDashDot vbBSDashDotDot vbBSInsideSolid',
   'DragMode:0,1': 'vbManual vbAutomatic',
   'DrawMode:1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16': 'vbBlackness vbNotMergePen vbMaskNotPen vbNotCopyPen vbMaskPenNot vbInvert vbXorPen vbNotMaskPen vbMaskPen vbNotXorPen vbNop vbMergeNotPen vbCopyPen vbMergePenNot vbMergePen vbWhiteness',
   'DrawStyle:0,1,2,3,4,5,6': 'vbSolid vbDash vbDot vbDashDot vbDashDotDot vbInvisible vbInsideSolid',

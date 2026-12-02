@@ -656,7 +656,8 @@ test('the VB6 constants of enum-valued properties are in the interpreter, with V
   // WindowState, BorderStyle (form, control, Shape line), Alignment, StartUpPosition
   expect([k('vbNormal'), k('vbMinimized'), k('vbMaximized')]).toEqual([0, 1, 2]);
   expect([k('vbBSNone'), k('vbFixedSingle'), k('vbSizable'), k('vbFixedDialog'), k('vbFixedToolWindow'), k('vbSizableToolWindow')]).toEqual([0, 1, 2, 3, 4, 5]);
-  expect([k('vbBSTransparent'), k('vbBSSolid'), k('vbBSDash'), k('vbBSDot'), k('vbBSDashDot'), k('vbBSDashDotDot'), k('vbBSInsideSolid')]).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  expect([k('vbOpaque')]).toEqual([1]);
+  expect([k('vbTransparent'), k('vbBSSolid'), k('vbBSDash'), k('vbBSDot'), k('vbBSDashDot'), k('vbBSDashDotDot'), k('vbBSInsideSolid')]).toEqual([0, 1, 2, 3, 4, 5, 6]);
   expect([k('vbLeftJustify'), k('vbRightJustify'), k('vbCenter')]).toEqual([0, 1, 2]);
   expect([k('vbStartUpManual'), k('vbStartUpOwner'), k('vbStartUpScreen'), k('vbStartUpWindowsDefault')]).toEqual([0, 1, 2, 3]);
   // ListBox, Menu, TextBox, Shape, ComboBox, CommandButton, Slider, Common Controls

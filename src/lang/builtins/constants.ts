@@ -90,7 +90,7 @@ group({
 group({
   vbMinimized: 1, vbMaximized: 2,
   vbBSNone: 0, vbFixedSingle: 1, vbSizable: 2, vbFixedDialog: 3, vbFixedToolWindow: 4, vbSizableToolWindow: 5,
-  vbBSTransparent: 0, vbBSSolid: 1, vbBSDash: 2, vbBSDot: 3, vbBSDashDot: 4, vbBSDashDotDot: 5, vbBSInsideSolid: 6,
+  vbTransparent: 0, vbOpaque: 1, vbBSSolid: 1, vbBSDash: 2, vbBSDot: 3, vbBSDashDot: 4, vbBSDashDotDot: 5, vbBSInsideSolid: 6,
   vbStartUpManual: 0, vbStartUpOwner: 1, vbStartUpScreen: 2, vbStartUpWindowsDefault: 3,
   vbLeftJustify: 0, vbRightJustify: 1, vbCenter: 2,
   vbMultiSelectNone: 0, vbMultiSelectSimple: 1, vbMultiSelectExtended: 2,
