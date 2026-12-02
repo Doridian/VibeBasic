@@ -63,13 +63,6 @@ test('a changed module variable means restart', async () => {
   expect(host.lines()).toEqual(['old', 'old']);
 });
 
-test('a change to a caller on the stack means restart (for now)', async () => {
-  const old = src('Sub Main()', '  Foo', '  Debug.Print "main"', 'End Sub', 'Sub Foo()', '  Stop', 'End Sub');
-  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"main"', '"main2"'))));
-  expect(result).toEqual({ kind: 'restart', reason: 'The procedure Main is running.' });
-  expect(host.lines()).toEqual(['main']);
-});
-
 test('a Static variable keeps its value across an edit', async () => {
   const old = src('Sub Main()', '  Foo', '  Stop', '  Foo', 'End Sub', 'Sub Foo()', '  Static c', '  c = c + 1', '  Debug.Print c', 'End Sub');
   const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('Debug.Print c', 'Debug.Print "n" & c'))));
@@ -364,6 +357,91 @@ test('an edit to a procedure running its error handler means restart', async () 
   const old = src('Sub Main()', '  On Error GoTo h', '  Error 5', '  Exit Sub', 'h:', '  Stop', '  Debug.Print "h"', '  Resume Next', 'End Sub');
   let r: EditResult | undefined;
   const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('"h"', '"h2"'))); });
-  expect(r).toEqual({ kind: 'restart', reason: 'Main is running its error handler or a GoSub.' });
+  expect(r).toEqual({ kind: 'restart', reason: 'Main is running an error handler or a GoSub.' });
   expect(host.lines()).toEqual(['h']);
+});
+
+// ---------------------------------------------------------------------------
+// Callers on the stack, other runs, error handlers and GoSub (Task 5)
+// ---------------------------------------------------------------------------
+
+const CALLER = src('Sub Main()', '  Foo 1', '  Debug.Print "after"', 'End Sub', 'Sub Foo(n)', '  Stop', 'End Sub');
+
+test('an edit in a caller lets it carry on in its new code after the return', async () => {
+  const { host, result } = await editAtBreak(mod1(CALLER), p => p.applyEdits(mod1(CALLER.replace('"after"', '"AFTER"'))));
+  expect(result).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['AFTER']);
+});
+
+test('changing the caller line that is partway through the call means restart', async () => {
+  const { host, result } = await editAtBreak(mod1(CALLER), p => p.applyEdits(mod1(CALLER.replace('Foo 1', 'Foo 2'))));
+  expect(result).toEqual({ kind: 'restart', reason: 'You changed line 2 of Main, which is partway through a call.' });
+  expect(host.lines()).toEqual(['after']);
+});
+
+test('a procedure in an error handler means restart when it is edited', async () => {
+  const old = src('Sub Main()', '  On Error GoTo h', '  Error 5', '  Exit Sub', 'h:', '  Foo', '  Debug.Print "h"', 'End Sub', 'Sub Foo()', '  Stop', 'End Sub');
+  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"h"', '"h2"'))));
+  expect(result).toEqual({ kind: 'restart', reason: 'Main is running an error handler or a GoSub.' });
+  expect(host.lines()).toEqual(['h']);
+});
+
+test('renaming a running procedure means restart', async () => {
+  const { host, result } = await editAtBreak(mod1(CALLER), p => p.applyEdits(mod1(CALLER.replace('Sub Main()', 'Sub Main2()'))));
+  expect(result).toEqual({ kind: 'restart', reason: 'Main is running, so it cannot be renamed, removed or given other parameters.' });
+  expect(host.lines()).toEqual(['after']);
+});
+
+test('a recursive procedure on several frames carries on in its new code on each', async () => {
+  const old = src('Sub Main()', '  R 2', 'End Sub', 'Sub R(n)', '  If n > 0 Then', '    R n - 1', '    Debug.Print "after"; n',
+    '  Else', '    Stop', '  End If', 'End Sub');
+  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"after"', '"AFTER"'))));
+  expect(result).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['AFTER 1 ', 'AFTER 2 ']);
+});
+
+test('moving the label of an active error handler into a block means restart', async () => {
+  const old = src('Sub Main()', '  On Error GoTo h', '  Stop', '  Exit Sub', 'h:', '  Debug.Print "h"', 'End Sub');
+  const { result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('h:\n  Debug.Print "h"', 'If True Then\nh:\n  Debug.Print "h"\nEnd If'))));
+  expect(result).toEqual({ kind: 'restart', reason: 'You moved the label of the error handler that Main has turned on into a block.' });
+});
+
+/** `First` waits in a MsgBox (held until `release`) while `Second` hits Stop; `edit` runs at that break. */
+async function twoRuns(source: string, edit: (p: Program) => EditResult) {
+  const host = new TestHost();
+  const prog = new Program(mod1(source), host, TEST_OPTIONS);
+  let release!: () => void;
+  const held = new Promise<number>(r => { release = () => r(1); });
+  let asked!: () => void;
+  const waiting = new Promise<void>(r => { asked = r; });
+  host.msgBox = async (prompt: string) => { host.output.push(`[MsgBox] ${prompt}`); asked(); return held; };
+  let result: EditResult | undefined;
+  host.breakHook = () => { result = edit(prog); release(); return 'continue'; };
+  const first = prog.runEvent('Module1', 'First');
+  await waiting;
+  await prog.runEvent('Module1', 'Second');
+  await first;
+  return { host, result };
+}
+
+const TWO = src('Sub First()', '  For i = 1 To 1', '    MsgBox "wait"', '  Next', '  Debug.Print "first done"', 'End Sub',
+  'Sub Second()', '  Stop', '  Debug.Print "second"', 'End Sub');
+
+test('a frame in another suspended run is checked too', async () => {
+  const { host, result } = await twoRuns(TWO, p => p.applyEdits(mod1(TWO.replace('To 1', 'To 2'))));
+  expect(result).toEqual({ kind: 'restart', reason: 'You changed a block that is running (line 2).' });
+  expect(host.lines()).toEqual(['[MsgBox] wait', 'second', 'first done']);
+});
+
+test('a procedure of another suspended run carries on in its new code', async () => {
+  const { host, result } = await twoRuns(TWO, p => p.applyEdits(mod1(TWO.replace('"first done"', '"FIRST DONE"'))));
+  expect(result).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['[MsgBox] wait', 'second', 'FIRST DONE']);
+});
+
+test('a caller partway through a call in a block header carries on in the edited block', async () => {
+  const old = src('Sub Main()', '  If Check() Then', '    Debug.Print "yes"', '  End If', 'End Sub', 'Function Check()', '  Stop', '  Check = True', 'End Function');
+  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"yes"', '"YES"'))));
+  expect(result).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['YES']);
 });
