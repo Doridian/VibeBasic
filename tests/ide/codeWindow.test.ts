@@ -137,31 +137,58 @@ test('external change reloads the document; line errors and break line', () => {
 
 test('the yellow line follows its statement through edits in break mode (Edit and Continue)', async () => {
   const { undo, isolateHistory } = await import('@codemirror/commands');
-  const doc = '  a = 1\n  y = 2\n  b = 3';
-  const fresh = () => { set(doc, 0); cw.setBreakLine(2); };
+  const doc = '  z = 0\n  a = 1\n  y = 2\n  b = 3';
+  const fresh = () => { set(doc, 0); cw.setBreakLine(3); };
   const yellow = () => view.dom.querySelector('.cm-vb-break')?.textContent;
+  const line = (n: number) => view.state.doc.line(n);
+  const edit = (from: number, to: number, insert = '') => view.dispatch({ changes: { from, to, insert }, annotations: isolateHistory.of('full') });
+  const undone = () => { undo(view); expect(view.state.doc.toString()).toBe(doc); };
   ide.setMode('break');
-  // Enter at the start of the yellow line, a line pasted above it, typing at its end: it stays on its statement
+  // Enter at the start of the yellow line, a line pasted above it, typing at its end: it stays on its statement; so does undoing them
   fresh();
-  view.dispatch({ changes: { from: view.state.doc.line(2).from, insert: '\n' } });
+  edit(line(3).from, line(3).from, '\n');
+  expect(cw.getBreakLine()).toBe(4);
+  undone();
   expect(cw.getBreakLine()).toBe(3);
-  view.dispatch({ changes: { from: view.state.doc.line(3).to, insert: '\n' } });
+  edit(line(3).from, line(3).from, '  x = 9\n');
   expect(yellow()).toBe('  y = 2');
+  undone();
+  expect(yellow()).toBe('  y = 2');
+  edit(line(3).to, line(3).to, '\n');
+  expect(yellow()).toBe('  y = 2');
+  // the line above deleted, or a selection of lines ending at the yellow line's start cut: it stays on its statement
+  fresh();
+  edit(line(2).from, line(3).from);
+  expect(yellow()).toBe('  y = 2');
+  fresh();
+  edit(line(1).from, line(3).from);
+  expect(yellow()).toBe('  y = 2');
+  expect(cw.getBreakLine()).toBe(1);
   // the yellow line deleted (as a whole line): the next statement; Ctrl+Z brings the marker back to it
   fresh();
-  view.dispatch({ changes: { from: view.state.doc.line(2).from, to: view.state.doc.line(3).from }, annotations: isolateHistory.of('full') });
+  edit(line(3).from, line(4).from);
   expect(yellow()).toBe('  b = 3');
-  undo(view);
-  expect(view.state.doc.toString()).toBe(doc);
+  undone();
   expect(yellow()).toBe('  y = 2');
-  // backspaced away from below (the last backspace joins it to the line above): the next statement, not the one above
+  // backspaced away from below (the last backspace joins it to the line above): the next statement, not the one above;
+  // Ctrl+Z of the join brings the marker back
   fresh();
-  const l2 = view.state.doc.line(2);
-  view.dispatch({ changes: { from: l2.from, to: l2.to } });
-  view.dispatch({ changes: { from: l2.from - 1, to: l2.from } });
-  expect(view.state.doc.toString()).toBe('  a = 1\n  b = 3');
+  const l3 = line(3);
+  edit(l3.from, l3.to);
+  edit(l3.from - 1, l3.from);
+  expect(view.state.doc.toString()).toBe('  z = 0\n  a = 1\n  b = 3');
   expect(yellow()).toBe('  b = 3');
-  expect(cw.getBreakLine()).toBe(2);
+  expect(cw.getBreakLine()).toBe(3);
+  undo(view);
+  expect(cw.getBreakLine()).toBe(3);
+  undone();
+  expect(yellow()).toBe('  y = 2');
+  // joined to the line above by a Backspace at its start: the next line; Ctrl+Z puts it back
+  fresh();
+  edit(line(3).from - 1, line(3).from);
+  expect(yellow()).toBe('  b = 3');
+  undone();
+  expect(yellow()).toBe('  y = 2');
   ide.setMode('design');
 });
 

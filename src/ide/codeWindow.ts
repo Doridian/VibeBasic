@@ -100,27 +100,43 @@ const errField = StateField.define<DecorationSet>({
 const breakEffect = StateEffect.define<number | null>();
 /**
  * The yellow line, held as the position of its END (Edit and Continue: it follows its statement while the user edits).
- * Text put at its start (Enter there, a line pasted above) goes before that end; deleted as a whole line, it maps onto the
- * next line, and Ctrl+Z inserting it back there takes the marker with it. Joined to the line above (its line break
- * deleted, as backspacing it away from below does), the marker goes to the next line: the statement above never runs again.
+ * Text put at its start (Enter there, a line pasted above, and the undo of either) changes nothing before that end; deleted
+ * as a whole line, it maps onto the next line, and Ctrl+Z inserting it back there takes the marker with it.
+ * Joined to the line above (the line break before it deleted from inside a line, as backspacing it away from below does),
+ * the marker goes to the next line: the statement above never runs again. `joinedAt` remembers where its text went, for
+ * one change: a Ctrl+Z that puts a line break back before it there returns the marker to that line.
  */
-const breakField = StateField.define<number | null>({
+interface BreakMark { pos: number; joinedAt: number | null }
+const breakField = StateField.define<BreakMark | null>({
   create: () => null,
   update(v, tr) {
-    if (v !== null && tr.docChanged) {
-      const old = tr.startState.doc.lineAt(v);
-      let joined = false;
-      if (old.number > 1) tr.changes.iterChangedRanges((fromA, toA) => { if (fromA < old.from && toA >= old.from) joined = true; });
-      v = tr.changes.mapPos(v, -1);
-      if (joined) {
-        const doc = tr.state.doc, at = doc.lineAt(v);
-        v = at.number < doc.lines ? doc.line(at.number + 1).to : v;
-      }
-    }
-    for (const e of tr.effects) if (e.is(breakEffect)) v = e.value;
+    if (v !== null && tr.docChanged) v = mapBreak(v, tr);
+    for (const e of tr.effects) if (e.is(breakEffect)) v = e.value === null ? null : { pos: e.value, joinedAt: null };
     return v;
   },
 });
+function mapBreak(v: BreakMark, tr: Transaction): BreakMark {
+  const doc = tr.state.doc;
+  if (v.joinedAt !== null && tr.isUserEvent('undo')) {
+    const line0 = tr.changes.mapPos(tr.startState.doc.lineAt(v.joinedAt).from, -1);
+    const back = tr.changes.mapPos(v.joinedAt, 1);
+    if (doc.lineAt(back).from > line0) return { pos: doc.lineAt(back).to, joinedAt: null };   // the join was undone
+  }
+  const before = tr.startState.doc, old = before.lineAt(v.pos);
+  let joined = false;
+  if (old.number > 1) {
+    tr.changes.iterChangedRanges((fromA, toA) => {
+      // the line break before the yellow line deleted from inside the line above (a deletion from a line start, as of
+      // the line above or of lines pasted above, only takes text away before it)
+      if (fromA < old.from && toA >= old.from && fromA > before.lineAt(fromA).from) joined = true;
+    });
+  }
+  const pos = tr.changes.mapPos(v.pos, -1);
+  if (!joined) return pos === v.pos && v.joinedAt === null ? v : { pos, joinedAt: null };
+  const at = doc.lineAt(pos);
+  return at.number < doc.lines ? { pos: doc.line(at.number + 1).to, joinedAt: pos } : { pos, joinedAt: null };
+}
+const breakPos = (s: EditorState): number | null => s.field(breakField)?.pos ?? null;
 const breakDeco = Decoration.line({ class: 'cm-vb-break' });
 /** The line Call Stack > Show marks with a green triangle (a procedure that called the stopped one). */
 const callEffect = StateEffect.define<number | null>();
@@ -153,20 +169,20 @@ const callMark = new MarginMarker(false, false, true), callDot = new MarginMarke
 const breakExt: Extension = [
   breakField, bpField, callField,
   EditorView.decorations.compute([breakField], s => {
-    const p = s.field(breakField);
+    const p = breakPos(s);
     return p === null ? Decoration.none : Decoration.set([breakDeco.range(s.doc.lineAt(p).from)]);
   }),
   gutter({
     class: 'cm-vb-margin',
     lineMarker: (v, line) => {
-      const p = v.state.field(breakField);
+      const p = breakPos(v.state);
       const isBreak = p !== null && v.state.doc.lineAt(p).from === line.from;
       const isBp = v.state.field(bpField).includes(line.from);
       const c = v.state.field(callField);
       if (!isBreak && c !== null && v.state.doc.lineAt(c).from === line.from) return isBp ? callDot : callMark;
       return isBreak ? (isBp ? both : arrow) : isBp ? dot : null;
     },
-    lineMarkerChange: u => u.startState.field(breakField) !== u.state.field(breakField) || u.startState.field(bpField) !== u.state.field(bpField)
+    lineMarkerChange: u => breakPos(u.startState) !== breakPos(u.state) || u.startState.field(bpField) !== u.state.field(bpField)
       || u.startState.field(callField) !== u.state.field(callField) || u.docChanged,
     initialSpacer: () => arrow,
     // a click in the margin toggles the line's breakpoint (VB6)
@@ -631,7 +647,7 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
       if (n !== null) view.dispatch({ effects: EditorView.scrollIntoView(lineStart(n), { y: 'center' }) });
     },
     getBreakLine() {
-      const p = view.state.field(breakField);
+      const p = breakPos(view.state);
       return p === null ? null : view.state.doc.lineAt(p).number;
     },
     setCallLine(n) {
