@@ -46,6 +46,11 @@ End Property
 Private Sub Hidden()
 End Sub
 `;
+const CLASS3 = `Public Property Let Solo(v As Long)
+End Property
+Public Property Let Idx(i As Long, v As Long)
+End Property
+`;
 const GO = FORM1.split('\n').findIndex(l => l.includes('Dim i As')) + 1;
 
 function ix(): ProjectIndex {
@@ -64,7 +69,7 @@ function ix(): ProjectIndex {
         { id: '7', type: 'TextBox', name: 'Text1', index: null, parentId: null, props: {} },
       ] },
     ],
-    modules: [{ id: 'm', name: 'Mod1', code: 'Public Sub Hello(s As String)\nEnd Sub\n' }, { id: 'c', name: 'Class1', kind: 'class', code: CLASS1 }],
+    modules: [{ id: 'm', name: 'Mod1', code: 'Public Sub Hello(s As String)\nEnd Sub\n' }, { id: 'c', name: 'Class1', kind: 'class', code: CLASS1 }, { id: 'd', name: 'Class3', kind: 'class', code: CLASS3 }],
   } as unknown as Project;
   return new ProjectIndex(() => p);
 }
@@ -187,7 +192,8 @@ describe('fix round 1', () => {
   });
   test('a write-only class property has no call form', () => {
     const x = ix();
-    const e = membersOf(x, { kind: 'class', name: 'Class1' });
-    expect(e.find(m => m.name === 'Size')!.signature).toBeUndefined();
+    const e = membersOf(x, { kind: 'class', name: 'Class3' });
+    expect(e.find(m => m.name === 'Solo')!.signature).toBeUndefined();
+    expect(e.find(m => m.name === 'Idx')!.signature!.map(p => p.name)).toEqual(['i']);
   });
 });

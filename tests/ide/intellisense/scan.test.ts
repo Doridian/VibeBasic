@@ -150,4 +150,11 @@ describe('fix round 1', () => {
     expect(asTypeContext('If a Then Open f For Input As ', 30)).toBeNull();
     expect(asTypeContext('Open f For Input: Dim x As Str', 30)).toEqual({ prefix: 'Str', from: 27 });
   });
+  test('round 2: a Type field named Name or Open; a minus after a parenthesised operand', () => {
+    expect(asTypeContext('  Name As Str', 13)).toEqual({ prefix: 'Str', from: 10 });
+    expect(asTypeContext('  Open As Str', 13)).toEqual({ prefix: 'Str', from: 10 });
+    expect(asTypeContext('Name a As b', 11)).toBeNull();
+    expect(asTypeContext('Open f For Input As ', 20)).toBeNull();
+    expect(callContext('Circle (x, y), (r) - 1, ', 24)!.argIndex).toBe(3);
+  });
 });

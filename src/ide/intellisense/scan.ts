@@ -209,7 +209,7 @@ const NOT_CALLS = new Set(['if', 'elseif', 'else', 'while', 'wend', 'do', 'loop'
   'implements', 'goto', 'gosub', 'return', 'resume', 'on', 'exit', 'then', 'to', 'step', 'call', 'and', 'or', 'not', 'xor', 'eqv', 'imp', 'mod',
   'is', 'like', 'in', 'new', 'as', 'byval', 'byref', 'optional', 'paramarray', 'event', 'raiseevent', 'stop']);
 
-interface Frame { open: number; commas: number; callee: string[] | null; calleeLeading: boolean; coord?: boolean }
+interface Frame { open: number; commas: number; callee: string[] | null; calleeLeading: boolean; coord?: boolean; pair?: boolean }
 
 /** Where the part of a statement that matters starts: after the last `:` outside parentheses, a line number, `If .. Then` and the last `Else`. */
 function statementBase(code: string): number {
@@ -260,6 +260,7 @@ export function callContext(text: string, pos: number): CallContext | null {
   // Line, PSet, Circle and Scale: the commas inside the coordinate parentheses and the `-` between two points separate arguments too.
   const drawing = DRAWING.test(code.slice(base));
   const isLine = /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*line\s/i.test(code.slice(base));
+  let coordClose = -1;   // where the last coordinate pair closed
   const prevChar = (i: number) => { let j = i - 1; while (j >= base && code[j] === ' ') j--; return j; };
   for (let i = base; i < code.length; i++) {
     const c = code[i];
@@ -274,11 +275,13 @@ export function callContext(text: string, pos: number): CallContext | null {
         coord = !(isWord(code[j]) || code[j] === ')') || /\bstep$/i.test(before) || /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*(?:line|pset|circle|scale)$/i.test(code.slice(base, j + 1));
       }
       frames.push({ open: i, commas: 0, callee: isCall ? ch!.segs : null, calleeLeading: isCall && ch!.leading, coord });
-    } else if (c === ')') { if (frames.length > 1) frames.pop(); }
-    else if (c === ',') (f.coord ? top : f).commas++;
+    } else if (c === ')') {
+      if (frames.length > 1 && frames.pop()!.pair && frames.length === 1) coordClose = i;
+    }
+    else if (c === ',') { if (f.coord) f.pair = true; (f.coord ? top : f).commas++; }
     else if (c === '-' && drawing && f === top) {
       const j = prevChar(i);
-      if (code[j] === ')') top.commas++;
+      if (j === coordClose) top.commas++;
       else if (isLine && /^\s*(?:call\s+)?(?:[A-Za-z_]\w*\.)*line$/i.test(code.slice(base, j + 1))) top.commas += 2;
     }
   }
@@ -330,7 +333,7 @@ export function asTypeContext(text: string, pos: number): { prefix: string; from
   if (!m) return null;
   if (m[1] && !isIdentStart(m[1][0])) return null;
   // `Open f For Input As #1` is not a type position, and a qualified type (`ADODB.Rec`) gets no list.
-  if (/^\s*(?:open|name)\b/i.test(s.code.slice(statementBase(s.code)))) return null;
+  if (/^\s*(?:open|name)\s+(?!as\b)\S/i.test(s.code.slice(statementBase(s.code)))) return null;
   if (s.code[s.code.length - m[1].length - 1] === '.') return null;
   return { prefix: m[1], from: pos - m[1].length };
 }
