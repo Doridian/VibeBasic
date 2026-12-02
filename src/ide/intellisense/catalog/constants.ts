@@ -59,7 +59,7 @@ vbFormFeed A form feed, Chr(12)
 vbVerticalTab A vertical tab, Chr(11)
 vbNullChar The character with code 0, Chr(0)` },
   { id: 'file-attributes', info: 'File attributes for Dir, GetAttr and SetAttr; WindowState also uses vbNormal', lines: `
-vbNormal A normal file with no special attributes (also a window that is neither minimized nor maximized)
+vbNormal A normal file with no special attributes
 vbReadOnly A file that can be read but not changed
 vbHidden A file that is hidden from normal listings
 vbSystem A system file
@@ -513,6 +513,11 @@ const INFO_FOR_PROP: Record<string, Record<string, string>> = {
   'BackStyle:0,1': {
     vbTransparent: 'The background is not painted; what is behind the control shows through',
     vbOpaque: 'The background is painted and hides what is behind the control',
+  },
+  'WindowState:0,1,2': {
+    vbNormal: 'The form is shown at its own size, neither minimized nor maximized',
+    vbMinimized: 'The form is minimised to an icon',
+    vbMaximized: 'The form fills the screen',
   },
 };
 

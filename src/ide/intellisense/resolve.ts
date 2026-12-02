@@ -19,7 +19,7 @@ const lc = (s: string) => s.toLowerCase();
 /** What a run-time form has besides its registry members (formInstance.ts FORM_OBJECTS). */
 const FORM_OBJECTS: Entry[] = [
   { name: 'ActiveControl', kind: 'property', info: 'The control on the form that has the focus.' },
-  { name: 'Controls', kind: 'property', info: 'The controls of the form, as a collection: Controls.Count, Controls(0).' },
+  { name: 'Controls', kind: 'property', returns: 'Controls', info: 'The controls of the form, as a collection: Controls.Count, Controls(0).' },
   { name: 'Count', kind: 'property', returns: 'Long', info: 'The number of controls on the form.' },
 ];
 
@@ -150,6 +150,9 @@ export function typeOfChain(ix: ProjectIndex, moduleName: string, line: number, 
       const g = globalObject(first);
       const b = builtin(first);
       t = g ? { kind: 'object', name: g } : b?.returns ? typeFromReturns(b.returns) : null;
+      // In a form, a member of the form can be written without Me: `Controls.Count`
+      const own = ix.module(moduleName);
+      if (!t && !b && own?.kind === 'form') t = stepMember(ix, { kind: 'form', name: own.name }, chain[0]);
     }
   }
   for (let i = 1; t && i < chain.length; i++) t = stepMember(ix, t, chain[i]);

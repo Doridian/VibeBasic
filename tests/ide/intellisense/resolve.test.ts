@@ -182,8 +182,13 @@ describe('calleeEntry', () => {
 
 describe('fix round 1', () => {
   test('Me.Controls lists no members that are not its own', () => {
-    expect(t(['Me', 'Controls'])).toBeNull();
+    expect(t(['Me', 'Controls'])).toEqual({ kind: 'object', name: 'Controls' });
+    expect(names(['Me', 'Controls'])).toEqual(['Count', 'Item']);
     expect(names(['Me'])).toContain('Controls');
+  });
+  test('in a form, its members are written without Me (Controls.Count); in a module they are not', () => {
+    expect(t(['Controls'])).toEqual({ kind: 'object', name: 'Controls' });
+    expect(t(['Controls'], 'Mod1')).toBeNull();
   });
   test('a control that is not an array takes no index', () => {
     expect(t(['Text1(0)'])).toBeNull();

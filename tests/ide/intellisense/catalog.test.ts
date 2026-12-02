@@ -143,6 +143,12 @@ describe('the constant groups', () => {
     expect(back[0].info).not.toBe(border.info);
     expect(back[0].info).toMatch(/background/);
     expect(border.info).toMatch(/border/);
+    // vbNormal is a file attribute and a WindowState: each place explains its own meaning
+    const normalState = constantGroup('prop:Form.WindowState')!.constants[0];
+    expect(normalState.info).toMatch(/neither minimized nor maximized/);
+    expect(normalState.info).not.toMatch(/file/);
+    const normalFile = constantGroup('file-attributes')!.constants.find(c => c.name === 'vbNormal')!;
+    expect(normalFile.info).toBe('A normal file with no special attributes');
     // a value VB6 names nothing for is its number with the Properties window label
     const shortcut = constantGroup(constantGroupOfProperty('Menu', 'Shortcut')!)!.constants;
     expect([shortcut[1].name, shortcut[1].info]).toEqual(['1', 'Ctrl+A']);
@@ -172,7 +178,7 @@ describe('the catalogue of objects and control members', () => {
       Connection: ADO_CONNECTION_MEMBERS, Recordset: ADO_RECORDSET_MEMBERS, DAORecordset: DAO_RECORDSET_MEMBERS, Database: DATABASE_MEMBERS,
       Command: COMMAND_MEMBERS, Parameter: PARAMETER_MEMBERS, Parameters: PARAMETERS_MEMBERS, Field: FIELD_MEMBERS, Fields: FIELDS_MEMBERS,
       ErrObject: ERR_MEMBERS, App: APP_MEMBERS, Screen: SCREEN_MEMBERS, Clipboard: CLIPBOARD_MEMBERS, Printer: PRINTER_MEMBERS,
-      Printers: OBJECT_LIST_MEMBERS, Forms: OBJECT_LIST_MEMBERS, Picture: PICTURE_MEMBERS,
+      Printers: OBJECT_LIST_MEMBERS, Forms: OBJECT_LIST_MEMBERS, Controls: OBJECT_LIST_MEMBERS, Picture: PICTURE_MEMBERS,
     };
     for (const [type, list] of Object.entries(runtime)) expect(names(type), type).toEqual(same(list));
     // Debug has no object at run time: the parser takes Debug.Print and Debug.Assert

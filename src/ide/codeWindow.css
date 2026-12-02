@@ -3,3 +3,51 @@
 .cw-bar .cb98 { flex: 1; min-width: 0; }
 .cw-editor { flex: 1; min-height: 0; background: #fff; box-shadow: var(--w98-sunken); margin: 0 3px 3px; overflow: hidden; }
 .cw-editor .cm-editor { height: 100%; }
+
+/* IntelliSense lists: a Win98 list box with VB6's yellow tip for the selected option's explanation. CodeMirror's own theme
+   rules are scoped by one generated class, so these name `.cm-editor` too to win. */
+.cw-editor .cm-editor .cm-tooltip.cm-tooltip-autocomplete { background: #fff; border: none; box-shadow: var(--w98-sunken); padding: 2px; }
+.cw-editor .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font: 11px Tahoma, "MS Sans Serif", sans-serif; min-width: 180px; max-height: 12.5em; }
+.cw-editor .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 1px 4px 1px 2px; line-height: 14px; }
+.cw-editor .cm-editor .cm-tooltip-autocomplete ul li[aria-selected] { background: #000080; color: #fff; }
+.cw-editor .cm-editor .cm-tooltip.cm-completionInfo {
+  background: #ffffe1; color: #000; border: 1px solid #000; padding: 2px 4px; margin: 0 2px;
+  font: 11px Tahoma, "MS Sans Serif", sans-serif; max-width: 340px;
+}
+.cw-editor .cm-editor .cm-completionIcon { position: relative; width: 12px; height: 12px; padding: 0; margin-right: 4px; vertical-align: -2px; opacity: 1; }
+.cw-editor .cm-editor .cm-completionIcon::after { content: ''; position: absolute; box-sizing: border-box; }
+/* property: a card; method and function: VB6's green brick; event: a lightning bolt; constant: a grey box with a bar */
+.cw-editor .cm-editor .cm-completionIcon-property::after {
+  left: 1px; top: 2px; width: 10px; height: 8px; border: 1px solid #000;
+  background: linear-gradient(#000080, #000080) 2px 2px / 4px 1px no-repeat, linear-gradient(#000080, #000080) 2px 4px / 5px 1px no-repeat, #fff;
+}
+.cw-editor .cm-editor .cm-completionIcon-method::after, .cw-editor .cm-editor .cm-completionIcon-function::after {
+  left: 2px; top: 2px; width: 8px; height: 8px; border: 1px solid #005000; background: #3cb043; transform: rotate(45deg);
+}
+.cw-editor .cm-editor .cm-completionIcon-function::after { background: #8a5cc7; border-color: #3e2266; }
+.cw-editor .cm-editor .cm-completionIcon-event::after {
+  left: 1px; top: 0; width: 10px; height: 12px; background: #e8b800; clip-path: polygon(60% 0, 10% 58%, 45% 58%, 30% 100%, 90% 38%, 55% 38%);
+}
+.cw-editor .cm-editor .cm-completionIcon-constant::after {
+  left: 1px; top: 2px; width: 10px; height: 8px; border: 1px solid #606060;
+  background: linear-gradient(#000, #000) 2px 2px / 4px 1px no-repeat, linear-gradient(#000, #000) 2px 4px / 4px 1px no-repeat, #c0c0c0;
+}
+/* variable: a blue box; type and class: two linked boxes; control and form: a small window; keyword: blue "ab"; module: a page */
+.cw-editor .cm-editor .cm-completionIcon-variable::after { left: 2px; top: 3px; width: 8px; height: 7px; border: 1px solid #00306c; background: #4a86c8; }
+.cw-editor .cm-editor .cm-completionIcon-type::after, .cw-editor .cm-editor .cm-completionIcon-class::after {
+  left: 0; top: 1px; width: 12px; height: 10px;
+  background: linear-gradient(#2b91af, #2b91af) 0 0 / 6px 5px no-repeat, linear-gradient(#2b91af, #2b91af) 6px 5px / 6px 5px no-repeat, linear-gradient(#2b91af, #2b91af) 5px 2px / 2px 6px no-repeat;
+}
+.cw-editor .cm-editor .cm-completionIcon-class::after {
+  background: linear-gradient(#c08000, #c08000) 0 0 / 6px 5px no-repeat, linear-gradient(#c08000, #c08000) 6px 5px / 6px 5px no-repeat, linear-gradient(#c08000, #c08000) 5px 2px / 2px 6px no-repeat;
+}
+.cw-editor .cm-editor .cm-completionIcon-control::after, .cw-editor .cm-editor .cm-completionIcon-form::after {
+  left: 0; top: 1px; width: 12px; height: 10px; border: 1px solid #000; background: linear-gradient(#000080, #000080) 0 0 / 100% 3px no-repeat, #fff;
+}
+.cw-editor .cm-editor .cm-completionIcon-control::after { background: linear-gradient(#808080, #808080) 2px 3px / 6px 3px no-repeat, #c0c0c0; }
+.cw-editor .cm-editor .cm-completionIcon-keyword::after { content: 'ab'; left: 0; top: -1px; font: bold 9px Tahoma, sans-serif; color: #0000ff; }
+.cw-editor .cm-editor li[aria-selected] .cm-completionIcon-keyword::after { color: #fff; }
+.cw-editor .cm-editor .cm-completionIcon-module::after {
+  left: 2px; top: 0; width: 9px; height: 12px; border: 1px solid #000;
+  background: linear-gradient(#808080, #808080) 1px 3px / 5px 1px no-repeat, linear-gradient(#808080, #808080) 1px 6px / 5px 1px no-repeat, #fff;
+}

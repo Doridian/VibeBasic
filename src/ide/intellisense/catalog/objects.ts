@@ -401,6 +401,11 @@ p Count > Long: The number of loaded forms.
 m Item(Index): Gives back a loaded form by position, starting at 0.
 `, 'Item');
 
+const CONTROLS = type('Controls', 'The controls of a form, as a collection.', `
+p Count > Long: The number of controls on the form.
+m Item(Index): Gives back a control by its position, starting at 0.
+`, 'Item');
+
 const DEBUG = type('Debug', 'The Immediate window: print to it and check a condition.', `
 m Print([OutputList]): Writes the values to the Immediate window.
 m Assert(Condition:Boolean): Stops the program when the condition is False.
@@ -411,7 +416,7 @@ p Handle > Long: A number that identifies the picture; 0 when it is empty.
 `);
 
 const TYPES: ObjectType[] = [COLLECTION, DICTIONARY, FILE_SYSTEM_OBJECT, FILE, FOLDER, FILES, FOLDERS, TEXT_STREAM, CONNECTION, RECORDSET,
-  DAO_RECORDSET, DATABASE, COMMAND, PARAMETER, PARAMETERS, FIELD, FIELDS, ERR_OBJECT, APP, SCREEN, CLIPBOARD, PRINTER, PRINTERS, FORMS, DEBUG, PICTURE];
+  DAO_RECORDSET, DATABASE, COMMAND, PARAMETER, PARAMETERS, FIELD, FIELDS, ERR_OBJECT, APP, SCREEN, CLIPBOARD, PRINTER, PRINTERS, FORMS, CONTROLS, DEBUG, PICTURE];
 
 const BY_NAME = new Map<string, ObjectType>(TYPES.map(t => [t.name.toLowerCase(), t]));
 // The names code uses for a type: the ProgIDs of the classes New and CreateObject make, and the library-qualified type names

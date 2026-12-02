@@ -1,8 +1,8 @@
-// Member completion ("IntelliSense") after `Control.`, `Control(n).`, `Me.`, `Me.Control.`, the global objects (App,
-// Screen, Clipboard, Forms; Controls in a form) and variables of a class module's type (`Dim c As Class1` ... `c.`) - a
-// pure function plus the CodeMirror completion source that feeds it. Only run-time members are listed (props with
-// runtime !== 'none', methods); a class lists its Public procedures, properties and variables, scanned from its code.
-import type { CompletionContext, CompletionResult, CompletionSource } from '@codemirror/autocomplete';
+// Member names after `Control.`, `Control(n).`, `Me.`, `Me.Control.`, the global objects (App, Screen, Clipboard, Forms;
+// Controls in a form) and variables of a class module's type (`Dim c As Class1` ... `c.`), from one line of text. Only
+// run-time members are listed (props with runtime !== 'none', methods); a class lists its Public procedures, properties
+// and variables, scanned from its code. The code window's lists now come from intellisense/sources.ts (the symbol index
+// and the catalogue), which covers all of these with explanations.
 import { CONTROL_TYPES } from '../model/controls';
 import type { ControlType, FormDef } from '../model/types';
 
@@ -95,23 +95,4 @@ export function completionsFor(lineBeforeCursor: string, form: FormDef | null, c
     .sort((a, b) => { const x = a.toLowerCase(), y = b.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
   if (options.length === 1 && options[0].toLowerCase() === low) return null;   // already typed in full: Enter inserts a newline
   return { from: lineBeforeCursor.length - prefix.length, options };
-}
-
-/**
- * CodeMirror source; `getForm` returns the form being edited (null in module windows: the global objects only);
- * `getClasses` the project's class modules (lower-case name -> code) and the edited one's name when it is a class.
- */
-export function memberCompletion(getForm: () => FormDef | null, getClasses?: () => { classes: Map<string, string>; self: string | null }): CompletionSource {
-  return (ctx: CompletionContext): CompletionResult | null => {
-    const line = ctx.state.doc.lineAt(ctx.pos);
-    const classMembers = getClasses && ((name: string): string[] | null => {
-      const { classes, self } = getClasses();
-      if (classes.size === 0) return null;
-      const k = name === 'me' ? self : classOfVariable(ctx.state.doc.toString(), name, classes);
-      return k ? classMemberNames(classes.get(k) ?? '') : null;
-    });
-    const r = completionsFor(line.text.slice(0, ctx.pos - line.from), getForm(), classMembers);
-    if (!r || r.options.length === 0) return null;
-    return { from: line.from + r.from, options: r.options.map(label => ({ label })), filter: false };
-  };
 }

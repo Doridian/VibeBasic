@@ -4,7 +4,7 @@
 import { Annotation, Compartment, EditorState, StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, gutter, hoverTooltip, keymap, type DecorationSet } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentLess, undo, redo, deleteCharForward } from '@codemirror/commands';
-import { acceptCompletion, autocompletion } from '@codemirror/autocomplete';
+import { acceptCompletion, autocompletion, type CompletionContext } from '@codemirror/autocomplete';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { tokenize } from '../lang/lexer';
 import { checkLineSyntax } from '../lang/parser';
@@ -21,7 +21,8 @@ import { createMdiWindow, type MdiWindow } from '../ui98/mdiWindow';
 import { openDesigner } from './designer';
 import type { IdeState } from './ideState';
 import type { IdeActions } from './menus';
-import { memberCompletion } from './completions';
+import { intellisenseSources, listKeys, showList } from './intellisense/sources';
+import { ProjectIndex } from './intellisense/symbols';
 import { bpEffect, bpField, bpLines, toggleBreakpointAt } from './breakpoints';
 import { SpanCache, editorLook, refreshHighlight, vbHighlight, vbTheme } from './vbLanguage';
 import { collapseToDefinitions, indentGuides, outlining, procedureSeparator, revealEffects, toggleAllOutlining, toggleOutliningExpansion } from './vbOutlining';
@@ -198,6 +199,13 @@ const outliningKeys = [
 ];
 
 const envs = new WeakMap<IdeState, CodeEnv>();
+/** The symbol index of each IDE's project, shared by its code windows. */
+const indexes = new WeakMap<IdeState, ProjectIndex>();
+function projectIndex(ide: IdeState): ProjectIndex {
+  let ix = indexes.get(ide);
+  if (!ix) indexes.set(ide, ix = new ProjectIndex(() => ide.project));
+  return ix;
+}
 const windows = new WeakMap<IdeState, Map<string, CodeWindow>>();
 /** Breakpoint lines of closed code windows (VB6 keeps them until the project is closed). */
 const savedBps = new WeakMap<IdeState, { project: Project; lines: Map<string, number[]> }>();
@@ -531,10 +539,13 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     extensions: [
       lock.of(lockExt()),
       history(), search({ top: true }),
-      autocompletion({ override: [memberCompletion(() => form() ?? null, () => ({
-        classes: new Map(ide.project.modules.filter(m => m.kind === 'class').map(m => [m.name.toLowerCase(), m.code])),
-        self: isClass() ? item()?.name.toLowerCase() ?? null : null,
-      }))], icons: false }),
+      // IntelliSense lists in design and break mode (the editor is read-only while the program runs)
+      autocompletion({
+        override: intellisenseSources({ ix: projectIndex(ide), moduleName: () => item()?.name ?? '', options: () => ide.options })
+          .map(source => (ctx: CompletionContext) => (ide.mode === 'run' ? null : source(ctx))),
+        defaultKeymap: false,
+      }),
+      listKeys(vbEnter),
       vbHighlight(spans), vbTheme, look.of(lookExt()), errField, breakExt, outlining, separator.of(sepExt()), indentGuides, editingHelpers(spans),
       keymap.of([
         { key: 'Enter', run: vbEnter }, { key: 'Tab', run: c => acceptCompletion(c) || vbTab(c) }, { key: 'Shift-Tab', run: indentLess },
@@ -733,6 +744,11 @@ export function registerCodeActions(ide: IdeState, actions: IdeActions, env: Cod
     if (v.kind === 'code') windows.get(ide)?.get(v.itemId)?.toggleBreakpoint();
   };
   actions.clearAllBreakpoints = () => clearAllBreakpoints(ide);
+  // Edit > List Members (Ctrl+J) and Complete Word (Ctrl+Space): the list that fits the cursor, whatever Auto List Members says
+  actions.listMembers = actions.completeWord = () => {
+    const v = viewOf();
+    if (v && ide.mode !== 'run') { v.focus(); showList(v); }
+  };
   // Edit > Outlining
   for (const [name, cmd] of [['toggleOutlining', toggleOutliningExpansion], ['toggleAllOutlining', toggleAllOutlining],
     ['collapseToDefinitions', collapseToDefinitions]] as const) {
