@@ -223,6 +223,9 @@ export class Runtime {
     return f;
   }
 
+  /** The Static variables of `p` made so far (none: undefined). */
+  staticsOf(p: ProcDecl): Map<string, Variable> | undefined { return this.statics.get(p); }
+
   staticStore(p: ProcDecl): Map<string, Variable> {
     let s = this.statics.get(p);
     if (!s) {

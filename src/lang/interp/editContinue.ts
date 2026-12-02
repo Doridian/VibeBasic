@@ -2,12 +2,13 @@
 // commit, so nothing is half-applied).
 import type { ModuleAst, ProcDecl, Stmt } from '../ast';
 import { compileProblems } from '../compileCheck';
-import { VBSyntaxError } from '../errors';
+import { VBRuntimeError, VBSyntaxError } from '../errors';
 import { parseModule } from '../parser';
 import { innerLists, lastLine } from './debugger';
-import { forgetCaches, replacedConds } from './exec';
+import { declareLocal, forgetCaches, localDecls, localVariable, replacedConds, type LocalDecl, type MadeLocal } from './exec';
 import type { Runtime, SourceModule } from './program';
-import { ProcRef, PropRef, lc, type Frame, type ModuleScope } from './scope';
+import { ProcRef, PropRef, Variable, lc, storeValue, type Frame, type ModuleScope } from './scope';
+import { NothingT, VBArray, VBRecord, isObject, type VBValue } from '../values';
 
 const LINE_KEYS = new Set(['line', 'endLine', 'nextLine', 'col']);
 
@@ -98,6 +99,8 @@ interface ModuleEdit {
   mapLine?: (oldLine: number) => number;
   /** The procedure the program is stopped in, when its code changed. */
   stopped?: StoppedPlan;
+  /** Procedures whose Dim, Static or Const statements changed: what happens to their variables. */
+  locals: LocalsPlan[];
 }
 interface EditPlan { edits: ModuleEdit[]; breakLine?: number }
 
@@ -121,7 +124,7 @@ export function planEdits(rt: Runtime, changes: SourceModule[], breakLine?: numb
       if (e instanceof VBSyntaxError) return { kind: 'compileError', module: e.moduleName ?? m.name, line: e.line, message: e.message };
       throw e;
     }
-    edits.push({ module: m, text: c.source, ast, kept: [], running: new Set(), interfaceChanged: false });
+    edits.push({ module: m, text: c.source, ast, kept: [], running: new Set(), interfaceChanged: false, locals: [] });
   }
   if (edits.length === 0) return { edits, breakLine };
 
@@ -163,6 +166,12 @@ export function planEdits(rt: Runtime, changes: SourceModule[], breakLine?: numb
         }
       }
       if (!np) { e.interfaceChanged = true; continue; }
+      if (!same(localDecls(op), localDecls(np))) {
+        const lp = planLocals(rt, e.module, live, op, np);
+        if (typeof lp === 'string') return { kind: 'restart', reason: lp };
+        if ('kind' in lp) return lp;
+        e.locals.push(lp);
+      }
       matched.set(np, live);
       if (!signatureEqual(op, np)) e.interfaceChanged = true;
     }
@@ -170,6 +179,133 @@ export function planEdits(rt: Runtime, changes: SourceModule[], breakLine?: numb
     if (e.kept.includes(undefined)) e.interfaceChanged = true;
   }
   return { edits, breakLine };
+}
+
+// ---------------------------------------------------------------------------
+// Local variables (Dim, Static, Const) of an edited procedure
+// ---------------------------------------------------------------------------
+
+/** What an edit does to the variables of a procedure: on each of its frames, and the Static variables it has made. */
+interface LocalsPlan {
+  live: ProcDecl;
+  /** It runs: its kept statements noted the old types of its variables. */
+  running: boolean;
+  /** New locals of a frame, made in the plan. */
+  adds: [Frame, LocalDecl, MadeLocal][];
+  /** A variable put under a name (a frame's locals, a Static store): a Const with its new value, a retyped variable. */
+  puts: [Map<string, Variable>, string, Variable][];
+  /** The converted values of the retyped variables (each keeps the slot of the one it replaces). */
+  values: [Variable, VBValue][];
+}
+
+/** The first declaration of each name (procedure entry skips a name made already). */
+function declsByName(p: ProcDecl): Map<string, LocalDecl> {
+  const out = new Map<string, LocalDecl>();
+  for (const d of localDecls(p)) if (!out.has(lc(d.decl.name))) out.set(lc(d.decl.name), d);
+  return out;
+}
+
+/** The parts of a declaration that make its variable (not its name or line). */
+const shape = (d: LocalDecl): unknown => ({ ...(stripLines(d) as { decl: object }).decl, name: undefined, kind: d.kind });
+
+/** A frame to evaluate new declarations on, its locals a copy (the new ones go in; the frame itself is not changed). */
+const scratchFrame = (f: Frame): Frame => Object.create(f, { locals: { value: new Map(f.locals) } }) as Frame;
+
+/** A value a scalar variable can hold and give up without counting references (no object, array or record). */
+const scalarValue = (v: VBValue): boolean =>
+  !(v instanceof VBArray || v instanceof VBRecord || v instanceof NothingT || isObject(v));
+
+/**
+ * Plans the variables of `live`, whose code `op` becomes `np` (spec, decisions made after review, 1): a new Dim, Static
+ * or Const is made on every frame of the procedure; a removed one stays unused; a changed Const gets its new value; a
+ * Dim or Static whose type changed keeps its value converted as a Let assignment converts it, on every frame and in the
+ * Static stores. A string is why the program must restart; a compile error is a new declaration that cannot be made.
+ */
+function planLocals(rt: Runtime, module: ModuleScope, live: ProcDecl, op: ProcDecl, np: ProcDecl):
+  LocalsPlan | string | Extract<EditResult, { kind: 'compileError' }> {
+  const frames = [...rt.runs].flatMap(r => r.frames).filter(f => f.proc === live);
+  const plan: LocalsPlan = { live, running: frames.length > 0, adds: [], puts: [], values: [] };
+  const scratch = new Map(frames.map(f => [f, scratchFrame(f)]));
+  const isStatic = (d: LocalDecl) => d.kind === 'dim' && (d.decl.scope === 'static' || live.isStatic);
+  const cannotConvert = (name: string) => `You changed the type of ${name}, which holds a value that cannot be converted.`;
+  const make = (f: Frame, d: LocalDecl): MadeLocal | Extract<EditResult, { kind: 'compileError' }> => {
+    const tmp = scratch.get(f)!;
+    try {
+      const made = localVariable(tmp, d);
+      tmp.locals.set(lc(d.decl.name), made.v);
+      return made;
+    } catch (e) {
+      if (e instanceof VBRuntimeError) return { kind: 'compileError', module: module.name, line: d.decl.line, message: e.message };
+      throw e;
+    }
+  };
+  const olds = declsByName(op);
+  for (const [key, nd] of declsByName(np)) {
+    const od = olds.get(key);
+    if (od && same(shape(od), shape(nd))) continue;
+    if (!od) {
+      for (const f of frames) {
+        if (f.locals.has(key)) continue;   // a variable made without a Dim (no Option Explicit) stays as it is
+        const made = make(f, nd);
+        if ('kind' in made) return made;
+        plan.adds.push([f, nd, made]);
+      }
+      continue;
+    }
+    if (od.kind !== nd.kind || isStatic(od) !== isStatic(nd)) {
+      // a Dim turned Static (or back, or into a Const) would change where the variable lives while it is used
+      if (plan.running) return `You changed a Dim, Static or Const in ${live.name}, which is running.`;
+      continue;
+    }
+    if (nd.kind === 'const') {
+      for (const f of frames) {
+        const made = make(f, nd);
+        if ('kind' in made) return made;
+        plan.puts.push([f.locals, key, made.v]);
+      }
+      continue;
+    }
+    // a Dim or Static whose declaration changed: its variables (a Static's: in the frames and in every store)
+    const vars: [Map<string, Variable>, Variable][] = [];
+    for (const f of frames) { const v = f.locals.get(key); if (v) vars.push([f.locals, v]); }
+    if (isStatic(nd)) {
+      for (const store of [rt.staticsOf(live), ...[...rt.instances].map(i => i.staticsOf(live))]) {
+        const v = store?.get(key);
+        if (v) vars.push([store!, v]);
+      }
+    }
+    if (vars.length === 0) continue;
+    const o = od.decl as typeof nd.decl, n = nd.decl;
+    const oldType = rt.resolveType(o.type, module), type = rt.resolveType(n.type, module);
+    const scalar = (t: typeof type) => typeof t === 'string' && t !== 'Object';
+    if (o.isArray || n.isArray || o.isNew || n.isNew || !scalar(oldType) || !scalar(type)) return cannotConvert(n.name);
+    const done = new Map<Variable, Variable>();
+    for (const [map, v] of vars) {
+      let nv = done.get(v);
+      if (!nv) {
+        if (v.opts.isArray || !scalarValue(v.value)) return cannotConvert(n.name);
+        let value: VBValue;
+        try { value = storeValue(v.value, type, n.fixedLength); } catch (e) {
+          if (e instanceof VBRuntimeError) return cannotConvert(n.name);
+          throw e;
+        }
+        nv = new Variable(n.name, type, v.ref, { ...v.opts, fixedLength: n.fixedLength });
+        done.set(v, nv);
+        plan.values.push([nv, value]);
+      }
+      plan.puts.push([map, key, nv]);
+    }
+  }
+  return plan;
+}
+
+/** Applies a locals plan (after the procedure's new code is in place). */
+function commitLocals(p: LocalsPlan): void {
+  for (const [f, d, made] of p.adds) declareLocal(f, d, made);
+  for (const [nv, value] of p.values) nv.ref.value = value;
+  for (const [map, key, v] of p.puts) map.set(key, v);
+  // the static types of operators (staticTypes.ts) were noted with the old variables
+  if (p.running) forgetOperatorTypes(p.live.body);
 }
 
 // ---------------------------------------------------------------------------
@@ -233,19 +369,6 @@ function parallel(op: Stmt[], places: Place[], lists: Stmt[][]): Stmt[][] {
   return out;
 }
 
-/** Dim, Static and Const statements of a procedure, in order (a running frame has made its locals from them). */
-function localDecls(p: ProcDecl): unknown[] {
-  const out: unknown[] = [];
-  const walk = (list: Stmt[]) => {
-    for (const s of list) {
-      if (s.kind === 'dim' || s.kind === 'const') out.push([s.kind, s.decls]);
-      for (const l of innerLists(s)) walk(l);
-    }
-  };
-  walk(p.body);
-  return out;
-}
-
 /** A running block of the stopped frame and its counterpart in the new code, with the running list inside each. */
 interface OpenLevel { oldBlock: Stmt; newBlock: Stmt; oldInner: Stmt[]; newInner: Stmt[] }
 
@@ -297,7 +420,6 @@ function planStopped(rt: Runtime, f: Frame, live: ProcDecl, op: ProcDecl, np: Pr
   breakLine: number | undefined): StoppedPlan | string {
   const name = live.name;
   if (f.inHandler || f.gosubDepth > 0) return `${name} is running its error handler or a GoSub.`;
-  if (!same(localDecls(op), localDecls(np))) return `You changed a Dim, Static or Const in ${name}, which is running.`;
   if (f.onError === 'goto' && !np.body.some(s => s.kind === 'label' && lc(s.name) === f.handlerLabel))
     return `You removed the label of the error handler that ${name} has turned on.`;
   const running = (line: number) => `You changed a block that is running (line ${line}).`;
@@ -489,6 +611,7 @@ export function commitEdits(rt: Runtime, plan: EditPlan): void {
       Object.assign(live, np);
       return live;
     });
+    for (const lp of e.locals) commitLocals(lp);
     // frames in procedures that only moved: their lines follow (the stopped frame: the code window's line when given)
     for (const run of rt.runs) {
       for (const f of run.frames) {

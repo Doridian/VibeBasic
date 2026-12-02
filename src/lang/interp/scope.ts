@@ -279,6 +279,9 @@ export class ClassInstance extends ClassValue {
     return this.module.publicVars.has(key) ? this.vars.get(key) : undefined;
   }
 
+  /** The Static variables of `p` made so far in this object (none: undefined). */
+  staticsOf(p: ProcDecl): Map<string, Variable> | undefined { return this.statics?.get(p); }
+
   /** Static variables of a procedure: each object has its own. */
   staticStore(p: ProcDecl): Map<string, Variable> {
     const all = (this.statics ??= new Map());

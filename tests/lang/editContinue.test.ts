@@ -265,12 +265,81 @@ test('an edit above the stop line keeps the place (breakLine given)', async () =
   expect(host.lines()).toEqual(['z']);
 });
 
-test('a changed Dim in the stopped procedure means restart (for now)', async () => {
+test('a Dim turned Static in the stopped procedure means restart', async () => {
   const old = src('Sub Main()', '  Dim a As Integer', '  Stop', '  Debug.Print a', 'End Sub');
   let r: EditResult | undefined;
-  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('As Integer', 'As Long'))); });
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('Dim a', 'Static a'))); });
   expect(r).toEqual({ kind: 'restart', reason: 'You changed a Dim, Static or Const in Main, which is running.' });
   expect(host.lines()).toEqual([' 0 ']);
+});
+
+test('Overflow fixed by changing Integer to Long continues', async () => {
+  const old = src('Sub Main()', '  Dim n As Integer', '  n = 32000', '  n = n + 1000', '  Debug.Print n', 'End Sub');
+  let r: EditResult | undefined;
+  const { host, breaks } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('As Integer', 'As Long'))); },
+    (_p, h) => { h.errorChoice = 'debug'; });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(breaks).toBe(1);
+  expect(host.lines()).toEqual(['[Error 6 at Module1:4] Overflow', ' 33000 ']);
+});
+
+test('Variable not defined fixed by adding a Dim continues', async () => {
+  const old = src('Option Explicit', 'Sub Main()', '  Dim i As Long', '  i = 7', '  total = i * 2', '  Debug.Print total; TypeName(total)', 'End Sub');
+  let r: EditResult | undefined;
+  const { host, breaks } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('  Dim i As Long', '  Dim i As Long\n  Dim total As Long'))); },
+    (_p, h) => { h.errorChoice = 'debug'; });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(breaks).toBe(1);
+  expect(host.lines()).toEqual(['[Error 0 at Module1:5] Compile error: Variable not defined', ' 14 Long']);
+});
+
+test('a new Const and Static in the stopped procedure are there after the edit', async () => {
+  const old = src('Sub Main()', '  Stop', '  Debug.Print "x"', 'End Sub');
+  const edited = src('Sub Main()', '  Const K = 3', '  Const K2 As Long = K * 2', '  Static s As String', '  Stop', '  Debug.Print K2; "[" & s & "]"', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(edited), 5); });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual([' 6 []']);
+});
+
+test('a new Const whose value fails is a compile error, and nothing is applied', async () => {
+  const old = src('Sub Main()', '  Stop', '  Debug.Print "x"', 'End Sub');
+  const edited = src('Sub Main()', '  Dim t As Long', '  Const K As Integer = 40000', '  Stop', '  Debug.Print "y"', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(edited), 4); });
+  expect(r).toMatchObject({ kind: 'compileError', module: 'Module1', line: 3 });
+  expect(host.lines()).toEqual(['x']);
+});
+
+test('changing a local array to a scalar means restart', async () => {
+  const old = src('Sub Main()', '  Dim a(3) As Integer', '  Stop', '  Debug.Print UBound(a)', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('a(3)', 'a').replace('UBound(a)', 'a'))); });
+  expect(r).toEqual({ kind: 'restart', reason: 'You changed the type of a, which holds a value that cannot be converted.' });
+  expect(host.lines()).toEqual([' 3 ']);
+});
+
+test('a String holding "abc" changed to Long means restart', async () => {
+  const old = src('Sub Main()', '  Dim s As String', '  s = "abc"', '  Stop', '  Debug.Print s', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('As String', 'As Long'))); });
+  expect(r).toEqual({ kind: 'restart', reason: 'You changed the type of s, which holds a value that cannot be converted.' });
+  expect(host.lines()).toEqual(['abc']);
+});
+
+test('a retyped Static of a procedure that is not running keeps its value converted', async () => {
+  const old = src('Sub Main()', '  Foo', '  Stop', '  Foo', 'End Sub', 'Sub Foo()', '  Static c As Integer', '  c = c + 32767', '  Debug.Print c', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('As Integer', 'As Long'))); });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual([' 32767 ', ' 65534 ']);
+});
+
+test('a Static of a procedure that is not running changed to an array means restart', async () => {
+  const old = src('Sub Main()', '  Foo', '  Stop', '  Foo', 'End Sub', 'Sub Foo()', '  Static c As Integer', '  c = c + 1', 'End Sub');
+  let r: EditResult | undefined;
+  await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('Static c As Integer', 'Static c(2) As Integer').replace('c = c + 1', 'c(0) = 1'))); });
+  expect(r).toEqual({ kind: 'restart', reason: 'You changed the type of c, which holds a value that cannot be converted.' });
 });
 
 test('an edit to a procedure running its error handler means restart', async () => {
