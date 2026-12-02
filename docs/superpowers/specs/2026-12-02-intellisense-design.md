@@ -81,7 +81,7 @@ Today (`src/ide/completions.ts`) the code window lists members only after a dot,
 - List Members and Complete Word: the existing `autocompletion` with a CodeMirror `info` panel for the selected item's explanation (and signature where it has one), styled like the list. Icons per kind (property, method, event, constant, variable, procedure, type), drawn in the IDE's icon style.
 - Parameter Info: a tooltip above the line, a `StateField` that follows the cursor: shown when a call opens, updated on commas and cursor moves, gone after `)`, at the end of the statement, or on Escape. Ctrl+Shift+I shows it again.
 - List Constants: an `autocompletion` source that answers at `=`, `<>` and at arguments whose catalogue parameter names a constant group; typing a space after `=` opens it as VB6 does.
-- Quick Info: a `hoverTooltip` (and Ctrl+I at the cursor) in design and break mode. In break mode the existing data tip (the value of a variable, `codeWindow.ts:512`) wins where it applies; Quick Info shows where there is no value to show.
+- Quick Info: a `hoverTooltip` (and Ctrl+Shift+I at the cursor outside a call) in design and break mode. In break mode the existing data tip (the value of a variable, `codeWindow.ts:512`) wins where it applies; Quick Info shows where there is no value to show.
 - Options: Tools > Options > Editor gets "Auto List Members" and "Auto Quick Info" (on by default), as in VB6.
 
 ### 5. What stays
