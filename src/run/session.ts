@@ -5,6 +5,7 @@ import type { BreakInfo, CodeLocation, Host, VBObject } from '../lang/host';
 import { VBRuntimeError, VBSyntaxError } from '../lang/errors';
 import { fsError } from '../lang/fileio/fsApi';
 import { macrotask } from '../lang/interp/driver';
+import type { EditResult } from '../lang/interp/editContinue';
 import { Program, type SourceModule } from '../lang/interp/program';
 import { Nothing, type VBRef, type VBValue } from '../lang/values';
 import { moduleKind, type PictureRef, type Project } from '../model/types';
@@ -249,6 +250,20 @@ export class RunSession implements Host, FormSession {
   setBreakpoints(moduleName: string, lines: number[]): void { if (this.mode === 'ide') this.program.setBreakpoints(moduleName, lines); }
   step(mode: 'into' | 'over' | 'out'): void { if (this.mode === 'ide') this.program.step(mode); }
   runToLine(moduleName: string, line: number): void { if (this.mode === 'ide') this.program.runToLine(moduleName, line); }
+
+  /**
+   * Edit and Continue (break mode): Program.applyEdits, then the shown windows of the edited forms learn which events
+   * have code now, so an event procedure added in break mode fires (a removed one is skipped by `fire` anyway).
+   */
+  applyEdits(changes: SourceModule[], breakLine?: number): EditResult {
+    const r = this.program.applyEdits(changes, breakLine);
+    if (r.kind === 'applied') {
+      const forms = new Set(changes.filter(c => c.kind === 'form').map(c => c.name.toLowerCase()));
+      for (const f of this.allForms()) if (forms.has(f.def.name.toLowerCase())) f.handlersChanged();
+      this.queue.flush();
+    }
+    return r;
+  }
 
   async immediate(text: string): Promise<string> {
     const r = await this.program.immediate(text);

@@ -11,6 +11,7 @@ import type { BreakInfo, CodeLocation } from '../lang/host';
 import type { StackEntry } from '../lang/interp/debugger';
 import { findSyntaxErrors } from '../lang/parser';
 import { parseCondConsts, type CondConsts } from '../lang/condComp';
+import { lineMap } from '../lang/interp/editContinue';
 import { listProcedures } from '../model/procedures';
 import { lineOperands } from '../ai/context';
 import { compositeCmd, setCodeCmd } from '../model/commands';
@@ -18,7 +19,7 @@ import { moduleKind } from '../model/types';
 import { RunSession } from '../run/session';
 import type { FormHost } from '../run/formHost';
 import { compileErrorBox, messageBox98, restartDialog } from '../ui98/dialogs';
-import { breakpointsOf, type CodeWindow } from './codeWindow';
+import { breakpointsOf, getCodeWindow, setBreakLineSource, type CodeWindow } from './codeWindow';
 import type { IdeState } from './ideState';
 
 export interface RunOptions {
@@ -48,6 +49,8 @@ export class RunController {
   session: RunSession | null = null;
   private pendingBreak: ((a: 'continue' | 'end') => void) | null = null;
   private breakWin: CodeWindow | null = null;
+  /** The form or module the program is stopped in (its code window may be closed and opened again in break mode). */
+  private breakItem: string | null = null;
   /** Code windows showing a green Call Stack triangle (cleared when the break ends). */
   private callWins: CodeWindow[] = [];
   /** Where the program is stopped in break mode (Show Next Statement, Set Next Statement), else null. */
@@ -63,9 +66,31 @@ export class RunController {
 
   constructor(private ide: IdeState, private hostFactory: () => FormHost, private openCode: (itemId: string) => CodeWindow, private opts: RunOptions = {}) {
     ide.on('breakpoints', () => this.syncBreakpoints());   // F9 in run or break mode reaches the running program
+    setBreakLineSource(ide, itemId => (itemId === this.breakItem ? this.programBreakLine() : null));   // a reopened break window
   }
 
   private get doc(): Document { return this.opts.doc ?? document; }
+
+  /** The code window of the break: the one open now (it may have been closed and opened again since the break). */
+  private liveBreakWin(): CodeWindow | null {
+    const cur = this.breakItem ? getCodeWindow(this.ide, this.breakItem) : null;
+    if (cur) this.breakWin = cur;
+    return this.breakWin;
+  }
+
+  /**
+   * Break mode: the line of the break module's code (as it is now) that the program is stopped on, from the program
+   * (it reflects every edit applied in this break); null when there is none or its line was deleted from the code.
+   */
+  private programBreakLine(): number | null {
+    const s = this.session, id = this.breakItem;
+    const at = this.ide.mode === 'break' ? s?.program.debug.context() : null;
+    const it = id ? [...this.ide.project.forms, ...this.ide.project.modules].find(x => x.id === id) : undefined;
+    if (!s || !at || !it || it.name.toLowerCase() !== at.moduleName.toLowerCase()) return null;
+    const running = s.program.sourceOf(at.moduleName);
+    if (running === undefined) return null;
+    return norm(running) === norm(it.code) ? at.line : lineMap(norm(running), norm(it.code))(at.line);
+  }
 
   private itemId(moduleName: string): string | undefined {
     const l = moduleName.toLowerCase();
@@ -175,8 +200,8 @@ export class RunController {
     try {
       for (const w of this.errorWins.splice(0)) try { w.markErrorLines([]); } catch { /* window closed */ }
       let breakLine: number | undefined;
-      try { breakLine = this.breakWin?.getBreakLine() ?? undefined; } catch { /* window closed */ }
-      const r = s.program.applyEdits(changed.map(c => ({ name: c.name, kind: c.kind, source: c.code })), breakLine);
+      try { breakLine = this.liveBreakWin()?.getBreakLine() ?? undefined; } catch { /* window closed */ }
+      const r = s.applyEdits(changed.map(c => ({ name: c.name, kind: c.kind, source: c.code })), breakLine);
       if (r.kind === 'applied') {
         this.syncBreakpoints();   // breakpoint lines moved with the edits
         return 'continue';
@@ -202,6 +227,10 @@ export class RunController {
         });
         if (cmds.length) this.ide.stack.execute(compositeCmd('Undo the edit', cmds));
         this.syncBreakpoints();   // breakpoint lines moved back with the code
+        // the yellow line was moved through the revert by position, which can land on the wrong statement: the code is
+        // the program's again, so the program says where it is stopped
+        const line = this.programBreakLine();
+        if (line !== null) try { this.liveBreakWin()?.setBreakLine(line); } catch { /* window closed */ }
       }
       return 'stay';
     } finally {
@@ -314,7 +343,7 @@ export class RunController {
     const id = at && this.itemId(at.moduleName);
     if (!at || !id) return;
     const w = this.openCode(id);
-    w.gotoLine((w === this.breakWin ? w.getBreakLine() : null) ?? at.line);   // the yellow line follows edits made in break mode
+    w.gotoLine((w === this.liveBreakWin() ? w.getBreakLine() : null) ?? this.programBreakLine() ?? at.line);   // the yellow line follows edits made in break mode
   }
 
   /** Call Stack > Show: the line of a procedure call; a caller's line (not the newest) gets the green triangle. */
@@ -339,6 +368,7 @@ export class RunController {
     // line (so F8 / Shift+F8 / F9 keep working from there); only a break outside any code item focuses the Immediate window.
     this.opts.immediate?.show();
     if (id) {
+      this.breakItem = id;
       const w = this.openCode(id);
       this.breakWin = w;
       w.gotoLine(info.at.line);
@@ -364,8 +394,9 @@ export class RunController {
   }
 
   private clearBreakLine(): void {
-    try { this.breakWin?.setBreakLine(null); } catch { /* window closed */ }
+    try { this.liveBreakWin()?.setBreakLine(null); } catch { /* window closed */ }
     this.breakWin = null;
+    this.breakItem = null;
   }
 
   private disposeHost(host: FormHost): void {

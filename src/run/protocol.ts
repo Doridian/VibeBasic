@@ -20,6 +20,7 @@ export type ToWindow =
   | { t: 'focusInitial' }                         // shown (after Form_Activate): the first control in tab order gets the focus
   | { t: 'addControl'; def: ControlDef; handled: string[] }   // Load Command1(i): a new element (in front of the others)
   | { t: 'removeControl'; id: string }                       // Unload Command1(i)
+  | { t: 'handled'; handled: Record<string, string[]> }      // Edit and Continue added or removed event procedures (as in FormSnapshot)
   | { t: 'show' } | { t: 'hide' }
   | { t: 'blocked'; blocked: boolean }            // modal form or break mode: ignore input
   | { t: 'keyResult'; requestId: number; keyAscii: number }

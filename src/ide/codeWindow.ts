@@ -275,6 +275,12 @@ export function fixMemberCase(line: string, formName: string, controls: { name: 
   return chars.join('');
 }
 
+/** Break mode: the yellow line a code window of the item shows when it is opened (the run controller sets it), or null. */
+const breakLineSources = new WeakMap<IdeState, (itemId: string) => number | null>();
+export function setBreakLineSource(ide: IdeState, fn: ((itemId: string) => number | null) | null): void {
+  if (fn) breakLineSources.set(ide, fn); else breakLineSources.delete(ide);
+}
+
 /** The open code window of a form/module, or null. */
 export function getCodeWindow(ide: IdeState, itemId: string): CodeWindow | null {
   return windows.get(ide)?.get(itemId) ?? null;
@@ -642,11 +648,13 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
       if (r) api.gotoLine(Math.min(r.line + 1, r.endLine));
     },
     setBreakLine(n) {
+      if (closed) return;
       const end = n === null ? null : view.state.doc.lineAt(lineStart(n)).to;   // breakField holds the line's end
       view.dispatch({ effects: [breakEffect.of(end), ...(n === null ? [] : revealEffects(view.state, lineStart(n)))], scrollIntoView: false });
       if (n !== null) view.dispatch({ effects: EditorView.scrollIntoView(lineStart(n), { y: 'center' }) });
     },
     getBreakLine() {
+      if (closed) return null;   // a closed window's view is gone: its last yellow line is stale
       const p = breakPos(view.state);
       return p === null ? null : view.state.doc.lineAt(p).number;
     },
@@ -671,6 +679,9 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
   const lineStartIn = (s: string, n: number) => s.split('\n').slice(0, n - 1).reduce((a, l) => a + l.length + 1, 0);
   (api as CodeWindow & { view: EditorView }).view = view;
   reg.set(itemId, api);
+  // reopened in break mode: the yellow line comes back (the program's line, mapped through edits made meanwhile)
+  const breakLine = breakLineSources.get(ide)?.(itemId) ?? null;
+  if (breakLine !== null) api.setBreakLine(breakLine);
   setActive();
   view.focus();
   return api;

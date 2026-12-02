@@ -200,3 +200,63 @@ test('an Immediate command after an edit calls the edited procedure', async () =
   expect(rc.session?.program.sourceOf('Module1')).toContain('F = 2');
   expect(ide.mode).toBe('break');
 });
+
+test('a closed and reopened break window gets the yellow line back, and edits there are tracked', async () => {
+  setup(CLICK);
+  const w = await startAndBreak();
+  expect(w.getBreakLine()).toBe(2);
+  w.win.close();
+  expect(w.getBreakLine()).toBeNull();   // a closed window has no yellow line
+  const w2 = openCodeWindow(ide, formId(), { mdiHost: mdi });
+  expect(w2).not.toBe(w);
+  expect(w2.getBreakLine()).toBe(2);
+  const v = viewOf(w2);
+  v.dispatch({ changes: { from: v.state.doc.line(2).from, insert: '    Debug.Print "x"\n' } });   // above the Stop
+  expect(w2.getBreakLine()).toBe(3);
+  await rc.start(false);
+  await until(() => imm().value.includes('old'));
+  expect(imm().value).toContain('old');
+  expect(imm().value).not.toContain('x');   // the inserted line is above the place the program goes on from
+  expect(ide.mode).toBe('run');
+  expect(w2.getBreakLine()).toBeNull();
+});
+
+test('Undo the edit puts the yellow line back on the line the program is stopped on', async () => {
+  const code = ['Private Sub Command1_Click()', '    Stop', '    Debug.Print "a"', '    Debug.Print "b"', 'End Sub', ''].join('\n');
+  setup(code);
+  const w = await startAndBreak();
+  await rc.setNextStatement('Form1', 3);   // stopped on line 3 (Debug.Print "a")
+  await until(() => ide.mode === 'break' && w.getBreakLine() === 3);
+  expect(w.getBreakLine()).toBe(3);
+  const v = viewOf(w);
+  v.dispatch({ changes: { from: v.state.doc.line(3).from, to: v.state.doc.line(4).from } });   // delete the yellow line
+  edit(w, 'Private Sub', 'Dim g As Integer\nPrivate Sub');   // a module-level Dim: the restart dialog
+  await rc.start(false);
+  expect(restartBox).toHaveBeenCalledTimes(1);
+  expect(ide.mode).toBe('break');
+  expect(w.getSource()).toBe(code);
+  expect(w.getBreakLine()).toBe(3);
+  edit(w, '"b"', '"B"');
+  await rc.start(false);
+  await until(() => imm().value.includes('B'));
+  expect(imm().value).toMatch(/^a$/m);   // "a" is not skipped
+  expect(imm().value).toContain('B');
+});
+
+test('an event procedure added in break mode fires on a form that is already shown', async () => {
+  setup(CLICK);
+  const c2 = newControl(ide.project.forms[0], 'CommandButton', { left: 1800, top: 120 }, null);
+  c2.name = 'Command2';
+  ide.project.forms[0].controls.push(c2);
+  const w = await startAndBreak();
+  const v = viewOf(w);
+  v.dispatch({ changes: { from: v.state.doc.length, insert: 'Private Sub Command2_Click()\n    Debug.Print "two"\nEnd Sub\n' } });
+  await rc.start(false);
+  await until(() => imm().value.includes('old'));
+  expect(ide.mode).toBe('run');
+  const buttons = container.querySelectorAll<HTMLElement>('[data-control-id] button');
+  expect(buttons.length).toBe(2);
+  buttons[1].dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+  await until(() => imm().value.includes('two'));
+  expect(imm().value).toContain('two');
+});

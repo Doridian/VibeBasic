@@ -500,14 +500,29 @@ export class FormInstance implements VBObject {
     return CONTROL_TYPES[d.type].events.map(e => e.name).filter(e => this.s.program.hasProcedure(this.key, `${d.name}_${e}`));
   }
 
-  snapshot(): FormSnapshot {
-    const st = this.state();
+  /** The design-time controls and the visible elements made by Load (those without a view stay in the session). */
+  private viewControls(): ControlObject[] {
+    const design = new Set(this.def.controls.map(d => d.id));
+    return [...this.state().byId.values()].filter(c => design.has(c.def.id) || !CONTROL_TYPES[c.def.type].invisibleAtRuntime);
+  }
+
+  /** The events that have code, of the form ('form') and of each control with a view (FormSnapshot.handled). */
+  private handledMap(controls: ControlObject[]): Record<string, string[]> {
     const handled: Record<string, string[]> = {};
     handled.form = formEvents(this.def).map(e => e.name).filter(e => this.s.program.hasProcedure(this.key, `${this.objName}_${e}`));
-    // the design-time controls and the visible elements made by Load (those without a view stay in the session)
-    const design = new Set(this.def.controls.map(d => d.id));
-    const controls = [...st.byId.values()].filter(c => design.has(c.def.id) || !CONTROL_TYPES[c.def.type].invisibleAtRuntime);
     for (const c of controls) handled[c.def.id] = this.handledEvents(c.def);
+    return handled;
+  }
+
+  /** Edit and Continue changed the form's code: its window learns which events have code now (a new handler fires). */
+  handlersChanged(): void {
+    if (this.st) this.s.queue.send(this.key, { t: 'handled', handled: this.handledMap(this.viewControls()) });
+  }
+
+  snapshot(): FormSnapshot {
+    const st = this.state();
+    const controls = this.viewControls();
+    const handled = this.handledMap(controls);
     const gfx: Record<string, string[]> = {};
     for (const c of [st.form, ...controls]) { const ops = c.gfx?.snapshot(); if (ops) gfx[c.def.id] = ops; }
     const form: FormDef = {

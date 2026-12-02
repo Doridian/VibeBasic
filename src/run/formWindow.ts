@@ -734,6 +734,7 @@ export function mountFormWindow(root: HTMLElement, s: FormSnapshot, post: (m: Fr
           surface.addControl(m.def);
           tabsChanged();
           break;
+        case 'handled': s.handled = m.handled; break;
         case 'removeControl':
           if (!defs.has(m.id)) break;
           layers.get(m.id)?.dispose();
