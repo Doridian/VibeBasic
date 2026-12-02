@@ -7,7 +7,7 @@
 /* ---------- base ---------- */
 .vb-ctl {
   position: absolute; box-sizing: border-box; margin: 0; padding: 0; overflow: hidden;
-  font-family: "Pixelated MS Sans Serif", Tahoma, Geneva, sans-serif; font-size: 11px; line-height: 13px; color: #000;
+  font-family: "Pixelated MS Sans Serif", Tahoma, Geneva, sans-serif; font-size: 11px; line-height: var(--vb-lh, 13px); color: #000;
   -webkit-font-smoothing: none;
 }
 .vb-ctl.vb-design, .vb-form.vb-design { user-select: none; -webkit-user-select: none; }
@@ -43,7 +43,7 @@
 .vb-TextBox.vb-bordered { box-shadow: var(--w98-sunken); padding: 2px; }
 .vb-ctl.vb-ctl .vb-input {
   display: block; width: 100%; height: 100%; margin: 0; padding: 0 1px; border: 0; border-radius: 0; box-sizing: border-box;
-  box-shadow: none; background: transparent; outline: none; line-height: 13px; min-width: 0; cursor: text;
+  box-shadow: none; background: transparent; outline: none; line-height: var(--vb-lh, 13px); min-width: 0; cursor: text;
 }
 .vb-ctl.vb-ctl .vb-input.vb-single { height: 15px; padding: 1px 1px; }
 .vb-ctl.vb-ctl textarea.vb-input { resize: none; white-space: pre-wrap; overflow-wrap: break-word; padding: 1px 1px; }
@@ -78,10 +78,10 @@
 
 /* ---------- Frame ---------- */
 .vb-frame-box {
-  position: absolute; left: 0; top: 6px; right: 1px; bottom: 1px;
+  position: absolute; left: 0; top: calc(var(--vb-lh, 13px) / 2 - 0.5px); right: 1px; bottom: 1px;   /* through the middle of the caption */
   border: 1px solid #808080; box-shadow: 1px 1px 0 #fff, inset 1px 1px 0 #fff;
 }
-.vb-frame-legend { position: absolute; left: 8px; top: 0; padding: 0 2px; line-height: 13px; white-space: pre; z-index: 1; background: #c0c0c0; }
+.vb-frame-legend { position: absolute; left: 8px; top: 0; padding: 0 2px; line-height: var(--vb-lh, 13px); white-space: pre; z-index: 1; background: #c0c0c0; }
 .vb-frame-legend.vb-empty { display: none; }
 .vb-noborder .vb-frame-box, .vb-noborder .vb-frame-legend { display: none; }
 .vb-host { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
@@ -92,7 +92,7 @@
   display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none;
   background: transparent; outline: none; overflow-x: hidden; overflow-y: auto; -webkit-appearance: none; appearance: none;
 }
-.vb-listbox option { padding: 0 1px; line-height: 13px; white-space: pre; }
+.vb-listbox option { padding: 0 1px; line-height: var(--vb-lh, 13px); white-space: pre; }
 .vb-listbox option:checked { background: #000080 linear-gradient(#000080, #000080); color: #fff; }
 
 /* ---------- ComboBox ---------- */
@@ -117,7 +117,7 @@
 .vb-combo-simple .vb-combo-list {
   display: block; top: 20px; bottom: 0; max-height: none; border: 0; padding: 2px; box-shadow: var(--w98-sunken);
 }
-.vb-item { padding: 0 2px; line-height: 13px; white-space: pre; }
+.vb-item { padding: 0 2px; line-height: var(--vb-lh, 13px); white-space: pre; }
 .vb-item.sel, .vb-combo-list.open .vb-item:hover { background: #000080; color: #fff; }
 
 /* ---------- PictureBox / Image / Timer ---------- */

@@ -197,6 +197,14 @@ describe('common property updates', () => {
     expect(v.el.style.fontSize).toBe('16px');
     expect(v.el.style.fontWeight).toBe('400');
   });
+  test('Font: the line height grows with the size, so big text is not cut off at the top and bottom', () => {
+    const v = renderControl(lbl(), 'run', none);
+    v.update({ Font: { name: 'MS Sans Serif', size: 8, bold: false, italic: false, underline: false } });
+    expect(v.el.style.getPropertyValue('--vb-lh')).toBe('13px');
+    v.update({ Font: { name: 'MS Sans Serif', size: 18, bold: true, italic: false, underline: false } });
+    expect(v.el.style.fontSize).toBe('24px');
+    expect(v.el.style.getPropertyValue('--vb-lh')).toBe('29px');   // one line of 24 px text, as the AI's layout check counts it
+  });
   test('ForeColor and BackColor (signed and system colours)', () => {
     const v = renderControl(txt(), 'run', none);
     v.update({ ForeColor: 0xff0000, BackColor: 0x80000005 | 0 });

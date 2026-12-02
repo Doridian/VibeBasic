@@ -18,7 +18,7 @@ import { findListImage, type ImageLookup, type ImageSource } from '../model/imag
 import { parseBand } from '../model/coolbar';
 import { TBR_DROPDOWN, TBR_PLACEHOLDER, TBR_SEPARATOR, parseButton } from '../model/toolbar';
 import { flagOn, ssTabLayout } from '../model/ssTab';
-import { twipsToPx } from '../model/twips';
+import { lineHeightPx, twipsToPx } from '../model/twips';
 import { msChart } from './chart';
 import { domPos, domText } from './textPos';
 import { animation, mediaPlayer, mmControl } from './media';
@@ -105,6 +105,8 @@ function fontFamily(name: string): string {
 function applyFont(el: HTMLElement, f: FontValue): void {
   el.style.fontFamily = fontFamily(f.name);
   el.style.fontSize = `${Math.round(f.size * 96 / 72)}px`;
+  // the text of the control and its parts (fields, list rows, a Frame's caption) take their line height from this
+  el.style.setProperty('--vb-lh', `${lineHeightPx(f.size)}px`);
   el.style.fontWeight = f.bold ? '700' : '400';
   el.style.fontStyle = f.italic ? 'italic' : 'normal';
   el.style.textDecoration = [f.underline ? 'underline' : '', f.strikethrough ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';

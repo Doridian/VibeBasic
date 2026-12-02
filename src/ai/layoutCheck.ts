@@ -5,6 +5,7 @@ import { sizeOf } from '../ide/designerLogic';
 import { CONTROL_TYPES } from '../model/controls';
 import { dockedRect, formClientTwips, isDocked, isLine } from '../model/geometry';
 import { hasMenuBar } from '../model/menus';
+import { lineHeightPx } from '../model/twips';
 import type { ControlDef, ControlType, FontValue, FormDef } from '../model/types';
 
 const TW = 15;
@@ -61,7 +62,7 @@ const TEXT_VPAD: Partial<Record<ControlType, number>> = { Label: 0, CommandButto
 const fontSize = (c: ControlDef): number => (isFont(c.props.Font) ? c.props.Font.size : 8);
 
 /** The height in twips of one line of text in a control's font (13 px for 8 point, as the designer draws it). */
-const lineTwips = (c: ControlDef): number => Math.round(13 * fontSize(c) / 8) * TW;
+const lineTwips = (c: ControlDef): number => lineHeightPx(fontSize(c)) * TW;
 
 /** The Width in twips a control needs for its caption on one line, or 0 when it has no caption rule. */
 export function captionWidthNeed(c: ControlDef): number {

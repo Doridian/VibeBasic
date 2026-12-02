@@ -56,6 +56,10 @@ function galleryForm(): FormDef {
     c('Label', 'Label4', 296, 42, 90, 17, { Caption: 'Transparent', BackStyle: 0, ForeColor: 0x0000ff }),
     c('Label', 'Label5', 392, 38, 100, 17, { Caption: 'AutoSize &Label', AutoSize: true, Font: font('Times New Roman', 12, { bold: true, italic: true, underline: true }) }),
     c('Label', 'Label6', 520, 38, 100, 28, { Caption: 'WordWrap label that wraps onto several lines', WordWrap: true }),
+    // big fonts: one line of 18 point text needs 29 px; the text must not be cut off at the top or bottom
+    c('Label', 'LabelBig', 8, 376, 300, 30, { Caption: 'BIG TITLE - Life Sim', Font: font('MS Sans Serif', 18, { bold: true }), ForeColor: 0x800000 }),
+    c('Label', 'LabelMid', 320, 380, 150, 20, { Caption: 'Money: $0', Font: font('MS Sans Serif', 12, { bold: true }), BackColor: 0xc0c0c0 }),
+    c('CommandButton', 'CmdBig', 480, 374, 120, 32, { Caption: 'Go to &Work', Font: font('MS Sans Serif', 12) }),
 
     // row C: text boxes
     c('TextBox', 'Text1', 8, 68, 90, 21),
@@ -98,7 +102,7 @@ function galleryForm(): FormDef {
   return {
     id: 'gallery', name: 'Form1', code: '', controls,
     props: { ...Object.fromEntries(CONTROL_TYPES.Form.props.filter(p => p.designTime).map(p => [p.name, p.default])),
-      Caption: 'Form1', Width: px(640 + 8), Height: px(372 + 26) },
+      Caption: 'Form1', Width: px(640 + 8), Height: px(412 + 26) },
   };
 }
 
