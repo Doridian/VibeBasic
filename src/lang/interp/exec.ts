@@ -654,6 +654,24 @@ function localDecls(p: ProcDecl): LocalDecl[] {
   return list;
 }
 
+/** Edit and Continue: forgets what the caches above keep for `p` and for every statement list inside it (its body is replaced). */
+export function forgetCaches(p: ProcDecl): void {
+  procLabelCache.delete(p);
+  localDeclCache.delete(p);
+  const walk = (body: Stmt[] | undefined) => {
+    if (!body) return;
+    labelCache.delete(body);
+    for (const s of body) {
+      switch (s.kind) {
+        case 'if': s.branches.forEach(b => walk(b.body)); walk(s.elseBody); break;
+        case 'select': s.cases.forEach(c => walk(c.body)); walk(s.elseBody); break;
+        case 'for': case 'forEach': case 'do': case 'while': case 'with': walk(s.body); break;
+      }
+    }
+  };
+  walk(p.body);
+}
+
 /**
  * VB declares a procedure's locals for the whole procedure, wherever the
  * Dim/Static/Const line is (a branch not taken, after a GoTo, in a loop that

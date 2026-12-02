@@ -20,6 +20,7 @@ import { RETRY, declareVariable, handleError, invokeProc, isStackOverflow, newVa
 import { ProgramDebugger } from './debugger';
 import { runImmediate } from './immediate';
 import { snapshotVariables } from './snapshot';
+import { commitEdits, planEdits, type EditResult } from './editContinue';
 
 /**
  * Event handlers nested in each other (an event fired while another handler
@@ -147,6 +148,12 @@ export class Runtime {
   dying: { inst: ClassInstance | RefContainer; depth: number }[] | null = null;
   /** Where this program's Collections and Dictionaries without references wait (refCounting.sink while its code runs). */
   private readonly sink = (c: RefContainer): void => this.queueDying(c);
+  /** The source text each module runs now, by lower-case module name (Edit and Continue compares edits with it). */
+  readonly sources = new Map<string, string>();
+  /** The conditional compilation constants the modules were parsed with (edited code is parsed with them too). */
+  readonly condConsts: CondConsts | undefined;
+  /** Increased by every commit of Edit and Continue. */
+  editGen = 0;
 
   constructor(sources: SourceModule[], readonly host: Host, opts: ProgramOptions = {}) {
     this.sliceSize = Math.max(1, opts.sliceSize ?? 1000);
@@ -181,8 +188,10 @@ export class Runtime {
       if (e instanceof VBSyntaxError) throw new VBSyntaxError(`Conditional compilation arguments: ${e.message}`, 1, 1);
       throw e;
     }
+    this.condConsts = consts;
     for (const src of sources) {
       const m = new ModuleScope(src.name, src.kind, parseModule(src.source, src.name, consts));
+      this.sources.set(m.key, src.source);
       this.modules.set(m.key, m);
       this.moduleList.push(m);
       if (m.kind === 'module') this.globals.addModule(m);
@@ -672,6 +681,18 @@ export class Program {
   }
 
   get state(): ProgramState { return this.rt.state; }
+
+  /**
+   * Edit and Continue: applies edited source texts (only the modules whose text changed; a text equal to the running one is
+   * skipped) to the program in break mode, all or nothing. `compileError` and `restart` change nothing. `breakLine` is the
+   * code window's line of the break frame.
+   */
+  applyEdits(changes: SourceModule[], breakLine?: number): EditResult {
+    const plan = planEdits(this.rt, changes, breakLine);
+    if ('kind' in plan) return plan;
+    commitEdits(this.rt, plan);
+    return { kind: 'applied' };
+  }
 
   /** A path of the program as a full path (POSIX, or Windows on Windows), like Open resolves it (relative to CurDir, which starts as App.Path). */
   resolvePath(path: string): string { return this.rt.files.resolve(path); }

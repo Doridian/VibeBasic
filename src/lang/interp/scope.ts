@@ -442,7 +442,8 @@ export class ModuleScope {
 
   /** `sourceName`: the module whose code this is, when it differs from `name` (another instance of a form, `New Form1`: its own
    *  module-level variables; locations and breakpoints are the source module's). */
-  constructor(readonly name: string, readonly kind: 'form' | 'module' | 'class', readonly ast: ModuleAst, readonly sourceName: string = name) {
+  /** `ast`: replaced by Edit and Continue (editContinue.ts `commitEdits`), which keeps the ProcDecl objects of kept procedures. */
+  constructor(readonly name: string, readonly kind: 'form' | 'module' | 'class', public ast: ModuleAst, readonly sourceName: string = name) {
     this.key = lc(name);
     this.ref = new ModuleRef(this);
     for (const c of ast.consts) this.consts.set(lc(c.name), new ConstSlot(c, this));
