@@ -415,6 +415,14 @@ const sameHead = (a: Stmt, b: Stmt): boolean => {
   return head(a) === head(b);
 };
 
+/**
+ * A frame on an ElseIf or Case line of the running If or Select `o` (`line`, not the header's): it goes on through the
+ * branches by position (mergeBlock keeps them by position), so a different number of branches or cases cannot be merged.
+ */
+const branchCountChanged = (o: Stmt, n: Stmt, line: number): boolean => line !== o.line && (
+  (o.kind === 'if' && n.kind === 'if' && o.branches.length !== n.branches.length)
+  || (o.kind === 'select' && n.kind === 'select' && o.cases.length !== n.cases.length));
+
 /** The list of `nb` (the new code of the running block `ob`) that the program is in, given the old running list. */
 function innerOf(ob: Stmt, nb: Stmt, oldInner: Stmt[], at: number): Stmt[] | undefined {
   if (ob.kind === 'if' && nb.kind === 'if') {
@@ -508,7 +516,8 @@ function planFrame(rt: Runtime, f: Frame, live: ProcDecl, op: ProcDecl, np: Proc
     if (gNew.length === 0 || gNew.length !== gOld.length) return changed;
     for (let k = 0; k < gOld.length; k++) {
       if (same(gOp[k], gNew[k])) plan.keep.push([gOld[k], gNew[k]]);
-      else if (isBlock(gOld[k]) && !innerLists(gOld[k]).some(l => covering(l, f.line).length > 0) && sameHead(gOp[k], gNew[k]))
+      else if (isBlock(gOld[k]) && !innerLists(gOld[k]).some(l => covering(l, f.line).length > 0) && sameHead(gOp[k], gNew[k])
+        && !branchCountChanged(gOld[k], gNew[k], f.line))
         plan.merges.push([gOld[k], gNew[k]]);   // the call is in the block's header (or an ElseIf, Case or Loop line)
       else return changed;
     }
@@ -528,7 +537,8 @@ function planFrame(rt: Runtime, f: Frame, live: ProcDecl, op: ProcDecl, np: Proc
   const curOp = gOp[idx];
   if (isBlock(cur) && m.kind === cur.kind) {
     // a block on its own line: before it ran (its header line), or between its runs of the body (Next, Do, ElseIf, Case)
-    if (!atHeader && (!headerEqual(curOp, m) || (curOp.kind === 'select' && m.kind === 'select' && !same(curOp.subject, m.subject))))
+    if (!atHeader && (!headerEqual(curOp, m) || (curOp.kind === 'select' && m.kind === 'select' && !same(curOp.subject, m.subject))
+      || branchCountChanged(cur, m, f.line)))
       return running(m.line);
     plan.merges.push([cur, m]);
     if (known) plan.jump = cur;

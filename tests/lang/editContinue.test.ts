@@ -386,6 +386,13 @@ test('a procedure in an error handler means restart when it is edited', async ()
   expect(host.lines()).toEqual(['h']);
 });
 
+test('an edit to a procedure running a GoSub means restart', async () => {
+  const old = src('Sub Main()', '  GoSub s', '  Debug.Print "back"', '  Exit Sub', 's:', '  Stop', '  Debug.Print "s"', '  Return', 'End Sub');
+  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"s"', '"s2"'))));
+  expect(result).toEqual({ kind: 'restart', reason: 'Main is running an error handler or a GoSub.' });
+  expect(host.lines()).toEqual(['s', 'back']);
+});
+
 test('renaming a running procedure means restart', async () => {
   const { host, result } = await editAtBreak(mod1(CALLER), p => p.applyEdits(mod1(CALLER.replace('Sub Main()', 'Sub Main2()'))));
   expect(result).toEqual({ kind: 'restart', reason: 'Main is running, so it cannot be renamed, removed or given other parameters.' });
@@ -444,4 +451,42 @@ test('a caller partway through a call in a block header carries on in the edited
   const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"yes"', '"YES"'))));
   expect(result).toEqual({ kind: 'applied' });
   expect(host.lines()).toEqual(['YES']);
+});
+
+test('stopped on an ElseIf line, an edit that changes the number of branches means restart', async () => {
+  const old = src('Sub Main()', '  d = 0', '  If d = 1 Then', '    Debug.Print "one"', '  ElseIf d = 2 Then', '    Debug.Print "two"',
+    '  ElseIf 1 / d > 0 Then', '    Debug.Print "div"', '  End If', '  Debug.Print "done"', 'End Sub');
+  const edited = src('Sub Main()', '  d = 0', '  If d = 1 Then', '    Debug.Print "one"', '  ElseIf 1 / 1 > 0 Then', '    Debug.Print "div"', '  End If',
+    '  Debug.Print "done"', 'End Sub');
+  let r: EditResult | undefined;
+  const lines: number[] = [];
+  await debugRun(mod1(old), (p, n) => {
+    lines.push(p.debug.context()!.line);
+    if (n === 1) { r = p.applyEdits(mod1(edited)); p.end(); }
+  }, (_p, h) => { h.errorChoice = 'debug'; });
+  expect(lines).toEqual([7]);
+  expect(r).toEqual({ kind: 'restart', reason: 'You changed a block that is running (line 3).' });
+});
+
+test('stopped on a Case line, an edit that changes the number of cases means restart', async () => {
+  const old = src('Sub Main()', '  d = 0', '  Select Case 1', '    Case 2', '      Debug.Print "two"', '    Case 1 / d', '      Debug.Print "div"',
+    '  End Select', 'End Sub');
+  const edited = src('Sub Main()', '  d = 0', '  Select Case 1', '    Case 1 / 1', '      Debug.Print "div"', '  End Select', 'End Sub');
+  let r: EditResult | undefined;
+  await debugRun(mod1(old), (p, n) => { if (n === 1) { r = p.applyEdits(mod1(edited)); p.end(); } }, (_p, h) => { h.errorChoice = 'debug'; });
+  expect(r).toMatchObject({ kind: 'restart' });
+});
+
+test('an error again in an edited While condition reports the condition\'s new line', async () => {
+  const old = src('Sub Main()', '  d = 0', '  While 1 / d > 0', '    d = d - 1', '  Wend', 'End Sub');
+  const edited = src('Sub Main()', '  d = 0', '  Debug.Print "x"', '  While 2 / d > 0', '    d = d - 1', '  Wend', 'End Sub');
+  let r: EditResult | undefined;
+  const lines: number[] = [];
+  await debugRun(mod1(old), (p, n) => {
+    lines.push(p.debug.context()!.line);
+    if (n === 1) r = p.applyEdits(mod1(edited), 4);
+    else p.end();
+  }, (_p, h) => { h.errorChoice = 'debug'; });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(lines).toEqual([3, 4]);
 });

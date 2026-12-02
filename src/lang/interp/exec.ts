@@ -257,9 +257,9 @@ export function* execStmt(f: Frame, s: Stmt): Gen<Completion> {
  * If/ElseIf/While/Do While condition counts as True (its body follows) and a
  * `Loop While/Until` test leaves the loop.
  */
-function* guardedCond(f: Frame, line: number, e: Expr, onResumeNext: boolean): Gen<boolean> {
+function* guardedCond(f: Frame, at: { line: number }, e: Expr, onResumeNext: boolean): Gen<boolean> {
   for (;;) {
-    f.line = line;
+    f.line = at.line;   // read each time: an edit made at an error in the condition may have moved the line
     try {
       return truthy(yield* evalExpr(f, e));
     } catch (err) {
@@ -799,7 +799,6 @@ export function declareLocal(f: Frame, d: LocalDecl, made: MadeLocal = localVari
   putLocal(f, lc(d.decl.name), made);
 }
 
-
 // ---------------------------------------------------------------------------
 // Statements
 // ---------------------------------------------------------------------------
@@ -827,7 +826,7 @@ function* execInner(f: Frame, s: Stmt): Gen<Completion> {
     case 'gfx': yield* execGraphics(f, s); return;
     case 'if': {
       for (const b of s.branches) {
-        if (yield* guardedCond(f, b.line, b.cond, true)) return yield* execBlock(f, b.body);
+        if (yield* guardedCond(f, b, b.cond, true)) return yield* execBlock(f, b.body);
       }
       return s.elseBody ? yield* execBlock(f, s.elseBody) : undefined;
     }
@@ -839,16 +838,16 @@ function* execInner(f: Frame, s: Stmt): Gen<Completion> {
         if (!first && atBoundary(f, s.line)) yield* boundary(f);
         // the test is read each time: Edit and Continue may change it while the loop runs
         let t = s.test;
-        if (t && !t.atEnd && (yield* guardedCond(f, s.line, t.expr, t.mode === 'while')) !== (t.mode === 'while')) return;
+        if (t && !t.atEnd && (yield* guardedCond(f, s, t.expr, t.mode === 'while')) !== (t.mode === 'while')) return;
         const c = yield* execBlock(f, s.body);
         if (c === 'exitDo') return;
         if (c !== undefined) return c;
         t = s.test;
-        if (t && t.atEnd && (yield* guardedCond(f, s.line, t.expr, t.mode !== 'while')) !== (t.mode === 'while')) return;
+        if (t && t.atEnd && (yield* guardedCond(f, s, t.expr, t.mode !== 'while')) !== (t.mode === 'while')) return;
       }
     }
     case 'while': {
-      while (yield* guardedCond(f, s.line, s.cond, true)) {
+      while (yield* guardedCond(f, s, s.cond, true)) {
         const c = yield* execBlock(f, s.body);
         if (c !== undefined) return c;
         if (atBoundary(f, s.line)) yield* boundary(f);
