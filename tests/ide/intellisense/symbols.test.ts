@@ -1,0 +1,108 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { indexModule, ProjectIndex } from '../../../src/ide/intellisense/symbols';
+import type { Project } from '../../../src/model/types';
+
+const FORM = `Option Explicit
+Private count As Integer
+Public Const Max = 10
+Private Type Pt
+  X As Long
+  Name As String
+End Type
+Public Enum Color
+  Red = 1
+  Blue
+End Enum
+Private Sub Go(ByVal n As Long, Optional s As String = "a")
+  Dim count As String
+  If n > 0 Then
+    Dim inner As Double
+  End If
+End Sub
+Public Function Twice(x As Integer) As Integer
+  Twice = x * 2
+End Function
+`;
+
+function project(formCode: string, modCode = '', extra: Partial<Project> = {}): Project {
+  return {
+    name: 'P', title: 'P', startupForm: 'Form1', assets: {}, iconAsset: null, components: [],
+    forms: [{ id: 'f', name: 'Form1', props: {}, code: formCode, controls: [
+      { id: 'c1', type: 'TextBox', name: 'Text1', index: null, parentId: null, props: {} },
+      { id: 'c2', type: 'CommandButton', name: 'count', index: null, parentId: null, props: {} },
+      { id: 'c3', type: 'Label', name: 'Lbl', index: 0, parentId: null, props: {} },
+      { id: 'c4', type: 'Label', name: 'Lbl', index: 1, parentId: null, props: {} },
+    ] }],
+    modules: [{ id: 'm', name: 'Mod1', code: modCode }],
+    ...extra,
+  } as Project;
+}
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('symbol index', () => {
+  test('locals, parameters, module variables, Types with fields, Enums and procedures with signatures are indexed', () => {
+    const idx = indexModule('Form1', 'form', FORM)!;
+    const by = (n: string) => idx.symbols.find(s => s.name === n)!;
+    expect(by('count')).toMatchObject({ kind: 'variable', type: 'Integer', visibility: 'private', line: 2 });
+    expect(by('Max')).toMatchObject({ kind: 'constant', value: '10', visibility: 'public' });
+    expect(by('Pt').fields!.map(f => [f.name, f.type])).toEqual([['X', 'Long'], ['Name', 'String']]);
+    expect(by('Color').members!.map(m => m.name)).toEqual(['Red', 'Blue']);
+    expect(by('Blue')).toMatchObject({ kind: 'enumMember' });
+    expect(by('Go')).toMatchObject({ kind: 'procedure', procKind: 'sub', visibility: 'private' });
+    expect(by('Go').signature).toEqual([{ name: 'n', type: 'Long' }, { name: 's', type: 'String', optional: true, default: '"a"', byRef: true }]);
+    expect(by('Twice')).toMatchObject({ procKind: 'function', returns: 'Integer' });
+    const go = idx.procs.find(p => p.name === 'Go')!;
+    expect(go.locals.map(l => [l.kind, l.name])).toEqual([['parameter', 'n'], ['parameter', 's'], ['variable', 'count'], ['variable', 'inner']]);
+  });
+
+  test('forms add their controls, a control array once with isArray', () => {
+    const ix = new ProjectIndex(() => project(FORM));
+    const syms = ix.module('Form1')!.symbols.filter(s => s.kind === 'control');
+    expect(syms.map(s => s.name)).toEqual(['Text1', 'count', 'Lbl']);
+    expect(syms[2]).toMatchObject({ isArray: true, controlType: 'Label' });
+  });
+
+  test('scope: a local shadows a module variable and a control', () => {
+    const ix = new ProjectIndex(() => project(FORM));
+    expect(ix.resolveName('Form1', 13, 'count')).toMatchObject({ kind: 'variable', type: 'String' });
+    expect(ix.resolveName('Form1', 18, 'count')).toMatchObject({ kind: 'variable', type: 'Integer' });
+    expect(ix.resolveName('Form1', 13, 'n')).toMatchObject({ kind: 'parameter' });
+    expect(ix.resolveName('Form1', 18, 'n')).toBeUndefined();
+    expect(ix.resolveName('Form1', 18, 'TEXT1')).toMatchObject({ kind: 'control' });
+    expect(ix.resolveName('Form1', 18, 'Mod1')).toMatchObject({ kind: 'module' });
+  });
+
+  test('half-typed code keeps the last good index of the module', () => {
+    let p = project(FORM);
+    let parses = true;
+    const ix = new ProjectIndex(() => p, undefined, (n, k, c) => (parses ? indexModule(n, k, c) : null));
+    expect(ix.module('Form1')!.symbols.some(s => s.name === 'Go')).toBe(true);
+    vi.advanceTimersByTime(400);
+    parses = false;
+    p = project('Sub Half(');
+    const stale = ix.module('Form1');
+    expect(stale!.symbols.some(s => s.name === 'Go')).toBe(true);
+  });
+
+  test('Public names of a standard module are found from a form; Private ones are not', () => {
+    const ix = new ProjectIndex(() => project(FORM, 'Public Shared As Long\nPrivate Hidden As Long\nPublic Sub Hello()\nEnd Sub\n'));
+    expect(ix.resolveName('Form1', 18, 'Shared')).toMatchObject({ module: 'Mod1' });
+    expect(ix.resolveName('Form1', 18, 'Hello')).toMatchObject({ kind: 'procedure' });
+    expect(ix.resolveName('Form1', 18, 'Hidden')).toBeUndefined();
+  });
+
+  test('the index is not rebuilt when the code is unchanged, and a change is re-indexed at most every 300 ms', () => {
+    const spy = vi.fn(indexModule);
+    let p = project(FORM);
+    const ix = new ProjectIndex(() => p, undefined, spy);
+    ix.module('Form1'); ix.module('Form1');
+    expect(spy.mock.calls.filter(c => c[0] === 'Form1')).toHaveLength(1);
+    p = project(FORM + 'Public Sub Added()\nEnd Sub\n');
+    vi.advanceTimersByTime(100);
+    expect(ix.module('Form1')!.symbols.some(s => s.name === 'Added')).toBe(false);
+    vi.advanceTimersByTime(250);
+    expect(ix.module('Form1')!.symbols.some(s => s.name === 'Added')).toBe(true);
+  });
+});

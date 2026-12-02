@@ -1,0 +1,220 @@
+// The symbol index of the user's project: variables, constants, parameters, procedures, Types, Enums, controls, forms,
+// modules and classes, built from the lenient parser, with scope lookup. Every list and tip asks it, so it is cheap:
+// one index per module, cached by the module's code text, rebuilt at most once per 300 ms, and the last good index
+// is kept while the user types code that does not parse.
+
+import { exprToString, type Param as AstParam, type ProcDecl, type Stmt, type VBTypeName, type VarDecl } from '../../lang/ast';
+import { parseModuleLenient } from '../../lang/parseStatements';
+import type { ControlType, Project } from '../../model/types';
+import type { Param } from './catalog/types';
+
+export interface Sym {
+  name: string;
+  kind: 'variable' | 'constant' | 'parameter' | 'procedure' | 'type' | 'enum' | 'enumMember' | 'control' | 'form' | 'module' | 'class';
+  type?: string;
+  isArray?: boolean;
+  module: string;
+  /** 1-based line of the module's code text. */
+  line: number;
+  visibility?: 'public' | 'private';
+  signature?: Param[];
+  returns?: string;
+  procKind?: 'sub' | 'function' | 'get' | 'let' | 'set';
+  fields?: Sym[];
+  members?: Sym[];
+  controlType?: ControlType;
+  value?: string;
+}
+
+export interface ModuleIndex {
+  name: string;
+  kind: 'form' | 'module' | 'class';
+  symbols: Sym[];
+  procs: { name: string; line: number; endLine: number; locals: Sym[] }[];
+}
+
+/** Re-index a module whose text changed at most this often. */
+const REINDEX_MS = 300;
+
+const lc = (s: string) => s.toLowerCase();
+
+function typeText(t: VBTypeName | undefined): string | undefined {
+  if (!t) return undefined;
+  if (typeof t === 'string') return t;
+  return 'userType' in t ? t.userType : t.objectType;
+}
+
+function varSym(v: VarDecl, module: string, visibility?: 'public' | 'private'): Sym {
+  const s: Sym = { name: v.name, kind: 'variable', module, line: v.line };
+  const type = typeText(v.type);
+  if (type) s.type = type;
+  if (v.isArray) s.isArray = true;
+  if (visibility) s.visibility = visibility;
+  return s;
+}
+
+function paramOf(p: AstParam): Param {
+  const out: Param = { name: p.name };
+  const type = typeText(p.type);
+  if (type) out.type = type;
+  if (p.optional) out.optional = true;
+  if (p.defaultValue) out.default = exprToString(p.defaultValue);
+  if (p.byRef) out.byRef = true;
+  if (p.paramArray) out.paramArray = true;
+  return out;
+}
+
+/** Collects the Dim, Static and Const declarations of a procedure body, however deeply nested in blocks. */
+function collectLocals(stmts: Stmt[] | undefined, module: string, out: Sym[]): void {
+  for (const s of stmts ?? []) {
+    if (s.kind === 'dim') {
+      for (const d of s.decls) out.push(varSym(d, module));
+    } else if (s.kind === 'const') {
+      for (const d of s.decls) {
+        const c: Sym = { name: d.name, kind: 'constant', module, line: d.line, value: exprToString(d.value) };
+        const type = typeText(d.type);
+        if (type) c.type = type;
+        out.push(c);
+      }
+    }
+    const b = s as unknown as { body?: Stmt[]; elseBody?: Stmt[]; branches?: { body: Stmt[] }[]; cases?: { body: Stmt[] }[] };
+    collectLocals(b.body, module, out);
+    collectLocals(b.elseBody, module, out);
+    for (const x of b.branches ?? []) collectLocals(x.body, module, out);
+    for (const x of b.cases ?? []) collectLocals(x.body, module, out);
+  }
+}
+
+function procSym(p: ProcDecl, module: string): Sym {
+  const s: Sym = {
+    name: p.name, kind: 'procedure', module, line: p.line, visibility: p.visibility,
+    procKind: p.property ?? p.kind, signature: p.params.map(paramOf),
+  };
+  if (p.kind === 'function') {
+    const r = typeText(p.returnType);
+    if (r) s.returns = r;
+  }
+  return s;
+}
+
+/** Indexes one module's code; null when the lenient parse gives no AST. */
+export function indexModule(name: string, kind: ModuleIndex['kind'], code: string): ModuleIndex | null {
+  const { ast } = parseModuleLenient(code, name);
+  if (!ast) return null;
+  const symbols: Sym[] = [];
+  for (const v of ast.variables) symbols.push(varSym(v, name, v.scope === 'public' ? 'public' : 'private'));
+  for (const c of ast.consts) {
+    const s: Sym = { name: c.name, kind: 'constant', module: name, line: c.line, visibility: c.scope, value: exprToString(c.value) };
+    const type = typeText(c.type);
+    if (type) s.type = type;
+    symbols.push(s);
+  }
+  for (const t of ast.types) {
+    symbols.push({ name: t.name, kind: 'type', module: name, line: t.line, visibility: t.visibility,
+      fields: t.fields.map(f => varSym(f, name)) });
+  }
+  for (const e of ast.enums) {
+    const members: Sym[] = e.members.map(m => ({ name: m.name, kind: 'enumMember', module: name, line: e.line,
+      visibility: e.visibility, type: e.name, value: String(m.value) }));
+    symbols.push({ name: e.name, kind: 'enum', module: name, line: e.line, visibility: e.visibility, members });
+    symbols.push(...members);
+  }
+  const procs: ModuleIndex['procs'] = [];
+  for (const p of ast.procedures) {
+    symbols.push(procSym(p, name));
+    const locals: Sym[] = p.params.map(a => {
+      const s: Sym = { name: a.name, kind: 'parameter', module: name, line: p.line };
+      const type = typeText(a.type);
+      if (type) s.type = type;
+      if (a.isArray) s.isArray = true;
+      return s;
+    });
+    collectLocals(p.body, name, locals);
+    procs.push({ name: p.name, line: p.line, endLine: p.endLine, locals });
+  }
+  return { name, kind, symbols, procs };
+}
+
+interface Entry {
+  code: string;
+  index: ModuleIndex | null;
+  /** When the code text last changed from what was indexed. */
+  builtAt: number;
+}
+
+export class ProjectIndex {
+  private cache = new Map<string, Entry>();
+
+  /** `now` and `build` are injectable so the 300 ms throttle and the caching can be tested without waiting. */
+  constructor(private getProject: () => Project, private now: () => number = () => Date.now(),
+    private build: typeof indexModule = indexModule) {}
+
+  private find(name: string): { kind: ModuleIndex['kind']; code: string; controls?: Project['forms'][number]['controls']; name: string } | undefined {
+    const p = this.getProject();
+    const key = lc(name);
+    const f = p.forms.find(x => lc(x.name) === key);
+    if (f) return { kind: 'form', code: f.code, controls: f.controls, name: f.name };
+    const m = p.modules.find(x => lc(x.name) === key);
+    if (m) return { kind: m.kind === 'class' ? 'class' : 'module', code: m.code, name: m.name };
+    return undefined;
+  }
+
+  /** The index of a form, module or class; stale by up to 300 ms, and the last good one when the text does not parse. */
+  module(name: string): ModuleIndex | null {
+    const src = this.find(name);
+    if (!src) return null;
+    const key = lc(src.name);
+    const hit = this.cache.get(key);
+    if (hit && hit.code === src.code) return hit.index;
+    const t = this.now();
+    if (hit && hit.index && t - hit.builtAt < REINDEX_MS) return hit.index;
+    const fresh = this.build(src.name, src.kind, src.code);
+    if (fresh && src.controls) addControls(fresh, src.controls);
+    this.cache.set(key, { code: src.code, index: fresh ?? hit?.index ?? null, builtAt: t });
+    return this.cache.get(key)!.index;
+  }
+
+  /** Forms, classes and standard modules as project-level names. */
+  private projectNames(): Sym[] {
+    const p = this.getProject();
+    return [
+      ...p.forms.map((f): Sym => ({ name: f.name, kind: 'form', module: f.name, line: 1 })),
+      ...p.modules.map((m): Sym => ({ name: m.name, kind: m.kind === 'class' ? 'class' : 'module', module: m.name, line: 1 })),
+    ];
+  }
+
+  /** The names visible at a line of a module, nearest first: locals, the module, Public names of standard modules, project names. */
+  inScope(moduleName: string, line: number): Sym[] {
+    const idx = this.module(moduleName);
+    if (!idx) return this.projectNames();
+    const out: Sym[] = [];
+    const proc = idx.procs.find(p => line >= p.line && line <= p.endLine);
+    if (proc) out.push(...proc.locals);
+    out.push(...idx.symbols);
+    for (const m of this.getProject().modules) {
+      if (m.kind === 'class' || lc(m.name) === lc(idx.name)) continue;
+      const other = this.module(m.name);
+      if (other) for (const s of other.symbols) if (s.visibility === 'public') out.push(s);
+    }
+    out.push(...this.projectNames());
+    return out;
+  }
+
+  resolveName(moduleName: string, line: number, name: string): Sym | undefined {
+    const key = lc(name);
+    return this.inScope(moduleName, line).find(s => lc(s.name) === key);
+  }
+}
+
+/** Adds a form's controls to its index; a control array is one symbol with `isArray`. */
+function addControls(idx: ModuleIndex, controls: Project['forms'][number]['controls']): void {
+  const seen = new Set<string>();
+  for (const c of controls) {
+    const key = lc(c.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const s: Sym = { name: c.name, kind: 'control', module: idx.name, line: 1, controlType: c.type, type: c.type };
+    if (c.index !== null) s.isArray = true;
+    idx.symbols.push(s);
+  }
+}
