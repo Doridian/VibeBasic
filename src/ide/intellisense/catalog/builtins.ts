@@ -134,7 +134,7 @@ export const BUILTIN_FUNCTIONS: Entry[] = [
   fn('LBound', 'Arrayname, [Dimension]', 'Long', 'The lowest index of an array.'),
   fn('UBound', 'Arrayname, [Dimension]', 'Long', 'The highest index of an array.'),
   // ---- errors ----
-  { name: 'Err', kind: 'variable', returns: 'Err', info: 'The object that describes the last run-time error: Number, Description, Source.' },
+  { name: 'Err', kind: 'variable', returns: 'ErrObject', info: 'The object that describes the last run-time error: Number, Description, Source.' },
   { name: 'Erl', kind: 'variable', returns: 'Long', info: 'The line number of the last error, if the line has a number label; else 0.' },
   fn('Error', '[ErrorNumber]', 'String', 'The text for an error number; with no number, the text of the current error.'),
   // ---- files ----
