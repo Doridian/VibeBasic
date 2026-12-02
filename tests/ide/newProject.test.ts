@@ -9,6 +9,7 @@ import { MAX_RECENT, projectFolder, projectLabel, RecentProjects, withRecent } f
 import { newProject } from '../../src/model/controls';
 import { serializeProject } from '../../src/model/serialize';
 import { projectFromTemplate, TEMPLATES } from '../../src/model/templates';
+import { toolboxTools } from '../../src/model/components';
 import { findSyntaxErrors } from '../../src/lang/parser';
 
 const flush = () => new Promise(r => setTimeout(r, 0));
@@ -19,7 +20,7 @@ const mouse = (el: Element, type: string) => el.dispatchEvent(new MouseEvent(typ
 beforeEach(() => { document.body.replaceChildren(); });
 
 test.each([
-  ['textEditor', 'Text Editor'], ['drawing', 'Drawing App'], ['serial', 'Serial Terminal'],
+  ['textEditor', 'Text Editor'], ['drawing', 'Drawing App'], ['serial', 'Serial Terminal'], ['enterprise', 'VB Enterprise Edition Controls'],
 ])('New Project opens the %s preset', async (id, label) => {
   const result = showNewProjectDialog(document, { startup: false, recent: [] });
   const item = [...document.querySelectorAll('.np-item')].find(el => el.textContent === label)!;
@@ -46,6 +47,17 @@ test('every project type makes a project that is valid VB', () => {
   expect([grid.type, ctl.type, grid.props.DataSource]).toEqual(['DataGrid', 'Data', ctl.name]);
   expect(data.components).toEqual(['MSDATGRD.OCX']);
   expect(projectFromTemplate('standard').forms[0].code).toBe('');
+});
+
+test('VB Enterprise Edition Controls: an empty form with the common components already in the Toolbox', () => {
+  const p = projectFromTemplate('enterprise', 'Option Explicit\n');
+  expect(p.forms.map(f => [f.name, f.controls.length, f.code])).toEqual([['Form1', 0, 'Option Explicit\n']]);
+  expect(p.components).toEqual(expect.arrayContaining(['MSCOMCTL.OCX', 'MSCOMCT2.OCX', 'COMDLG32.OCX', 'RICHTX32.OCX', 'MSFLXGRD.OCX', 'TABCTL32.OCX', 'MSWINSCK.OCX', 'MSADODC.OCX', 'MSDATGRD.OCX']));
+  const tools = toolboxTools(p.components ?? []);
+  for (const t of ['TreeView', 'ListView', 'ProgressBar', 'DTPicker', 'CommonDialog', 'RichTextBox', 'MSFlexGrid', 'SSTab', 'Winsock', 'Adodc', 'DataGrid'] as const) {
+    expect(tools, t).toContain(t);
+  }
+  expect(projectFromTemplate('standard').components ?? []).toEqual([]);   // a Standard EXE keeps the plain Toolbox
 });
 
 test('the recent list: newest first, one entry per project (any case), at most MAX_RECENT; names and folders', () => {

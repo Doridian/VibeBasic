@@ -4,7 +4,7 @@ import { newMdiForm } from './mdi';
 import type { Project } from './types';
 import { populatePreset } from './projectPresets';
 
-export type ProjectTemplate = 'standard' | 'mdi' | 'subMain' | 'data' | 'aiWizard' | 'textEditor' | 'drawing' | 'serial';
+export type ProjectTemplate = 'standard' | 'mdi' | 'subMain' | 'data' | 'enterprise' | 'aiWizard' | 'textEditor' | 'drawing' | 'serial';
 
 export interface TemplateInfo { id: ProjectTemplate; label: string; description: string }
 
@@ -17,7 +17,15 @@ export const TEMPLATES: readonly TemplateInfo[] = [
   { id: 'textEditor', label: 'Text Editor', description: 'A plain-text editor with Open, Save, File/Edit menus and a status line.' },
   { id: 'drawing', label: 'Drawing App', description: 'A drawing canvas with colours, brush sizes and a Clear button.' },
   { id: 'serial', label: 'Serial Terminal', description: 'Connect to a serial device, choose the baud rate, and send and receive text.' },
+  { id: 'enterprise', label: 'VB Enterprise Edition Controls', description: 'Creates a project with one form and the common ActiveX controls already in the Toolbox.' },
 ];
+
+/** The components VB6's "VB Enterprise Edition Controls" project puts in the Toolbox, as far as VibeBasic has them
+ *  (Project > Components can add or remove any of them later). */
+const ENTERPRISE_COMPONENTS = [
+  'MSCOMCTL.OCX', 'MSCOMCT2.OCX', 'COMCT332.OCX', 'COMDLG32.OCX', 'RICHTX32.OCX', 'MSFLXGRD.OCX', 'TABCTL32.OCX', 'MSINET.OCX',
+  'MSWINSCK.OCX', 'MSCOMM32.OCX', 'SYSINFO.OCX', 'MSCHRT20.OCX', 'MSMASK32.OCX', 'MCI32.OCX', 'MSADODC.OCX', 'MSDATGRD.OCX', 'MSDATLST.OCX',
+] as const;
 
 /** A new project of the type (`code`: what each new form and module starts with, e.g. Option Explicit). The AI Wizard starts as a
  *  Standard EXE; the IDE then asks the AI. */
@@ -39,6 +47,9 @@ export function projectFromTemplate(t: ProjectTemplate, code = ''): Project {
     case 'subMain':
       p.modules.push({ id: newId(), name: 'Module1', code: code + 'Sub Main()\n    Form1.Show\nEnd Sub\n' });
       p.subMain = true;
+      break;
+    case 'enterprise':
+      p.components = [...ENTERPRISE_COMPONENTS];
       break;
     case 'data': {
       Object.assign(form1.props, { Width: 7200, Height: 5400 });
