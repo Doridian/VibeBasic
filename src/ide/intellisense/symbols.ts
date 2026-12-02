@@ -177,6 +177,10 @@ export function indexModule(name: string, kind: ModuleIndex['kind'], code: strin
 
 interface Entry {
   code: string;
+  /** The controls (name, type, index) the index was made with. */
+  sig: string;
+  /** The index from the code alone; `index` is this plus the controls. */
+  base: ModuleIndex | null;
   index: ModuleIndex | null;
   /** When the code text last changed from what was indexed. */
   builtAt: number;
@@ -209,12 +213,19 @@ export class ProjectIndex {
     if (!src) return null;
     const key = lc(src.name);
     const hit = this.cache.get(key);
-    if (hit && hit.code === src.code) return hit.index;
+    const sig = controlsSignature(src.controls);
+    if (hit && hit.code === src.code && hit.sig === sig) return hit.index;
     const t = this.now();
-    if (hit && hit.index && t - hit.builtAt < REINDEX_MS) return hit.index;
-    const fresh = this.build(src.name, src.kind, src.code);
-    if (fresh && src.controls) addControls(fresh, src.controls);
-    this.cache.set(key, { code: src.code, index: fresh ?? hit?.index ?? null, builtAt: t });
+    // the code is unchanged, or changed within the throttle; controls are cheap, so they never wait
+    if (hit && (hit.code === src.code || (hit.index && t - hit.builtAt < REINDEX_MS))) {
+      if (hit.sig !== sig) {
+        hit.index = withControls(hit.base, src.controls);
+        hit.sig = sig;
+      }
+      return hit.index;
+    }
+    const base = this.build(src.name, src.kind, src.code) ?? hit?.base ?? null;
+    this.cache.set(key, { code: src.code, sig, base, index: withControls(base, src.controls), builtAt: t });
     return this.cache.get(key)!.index;
   }
 
@@ -317,4 +328,18 @@ function addControls(idx: ModuleIndex, controls: Project['forms'][number]['contr
     if (c.index !== null) s.isArray = true;
     idx.symbols.push(s);
   }
+}
+
+type Controls = Project['forms'][number]['controls'];
+
+function controlsSignature(controls: Controls | undefined): string {
+  return controls ? controls.map(c => `${c.name}\u0001${c.type}\u0001${c.index}`).join('\u0002') : '';
+}
+
+/** A copy of the code-only index with the form's controls added (a new object, so caches keyed on the index renew). */
+function withControls(base: ModuleIndex | null, controls: Controls | undefined): ModuleIndex | null {
+  if (!base || !controls) return base;
+  const idx: ModuleIndex = { ...base, symbols: [...base.symbols] };
+  addControls(idx, controls);
+  return idx;
 }

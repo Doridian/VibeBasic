@@ -150,3 +150,45 @@ describe('symbol index', () => {
     expect(ix.resolveName('Form1', 1, 'Shared')).toMatchObject({ module: 'Mod2' });
   });
 });
+
+describe('controls changes', () => {
+  const ctl = (name: string, type = 'TextBox', index: number | null = null) => ({ id: name + index, type, name, index, parentId: null, props: {} });
+  const second = (controls: ReturnType<typeof ctl>[], code = '') => ({ id: 'f2', name: 'Form2', props: {}, code, controls });
+  const names = (ix: ProjectIndex, m: string) => ix.module(m)!.symbols.filter(s => s.kind === 'control').map(s => s.name);
+
+  test('adding, deleting and renaming a control show at once with the code unchanged, even inside the throttle', () => {
+    const p = project(FORM);
+    p.forms.push(second([ctl('Command1', 'CommandButton')]) as never);
+    const ix = new ProjectIndex(() => p);
+    expect(names(ix, 'Form2')).toEqual(['Command1']);
+    p.forms[1].controls = [ctl('txtName')] as never;
+    expect(names(ix, 'Form2')).toEqual(['txtName']);
+    p.forms[1].controls = [ctl('txtName2')] as never;
+    expect(names(ix, 'Form2')).toEqual(['txtName2']);
+    p.forms[1].controls = [ctl('txtName2', 'TextBox', 0)] as never;
+    expect(ix.module('Form2')!.symbols.find(s => s.name === 'txtName2')!.isArray).toBe(true);
+    // a code change inside the throttle keeps the old code index, with the new controls
+    p.forms[1].code = 'Public Sub Added()\nEnd Sub\n';
+    p.forms[1].controls = [ctl('other')] as never;
+    expect(names(ix, 'Form2')).toEqual(['other']);
+  });
+
+  test('a new project with an identical empty form has its own controls only', () => {
+    let p = project('');
+    const ix = new ProjectIndex(() => p);
+    expect(names(ix, 'Form1')).toEqual(['Text1', 'count', 'Lbl']);
+    p = project('');
+    p.forms[0].controls = [ctl('Only')] as never;
+    expect(names(ix, 'Form1')).toEqual(['Only']);
+  });
+
+  test('the code is not re-indexed when only the controls change', () => {
+    const spy = vi.fn(indexModule);
+    const p = project(FORM);
+    const ix = new ProjectIndex(() => p, undefined, spy);
+    ix.module('Form1');
+    p.forms[0].controls = [ctl('Zed')] as never;
+    ix.module('Form1');
+    expect(spy.mock.calls.filter(c => c[0] === 'Form1')).toHaveLength(1);
+  });
+});
