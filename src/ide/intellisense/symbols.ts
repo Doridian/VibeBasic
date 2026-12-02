@@ -97,10 +97,50 @@ function procSym(p: ProcDecl, module: string): Sym {
   return s;
 }
 
+const HEADER = /^\s*(?:(?:public|private|friend)\s+)?(?:static\s+)?(sub|function|property\s+(?:get|let|set))\b/i;
+const CLOSER = /^\s*end\s+(sub|function|property)\b/i;
+
+/**
+ * Closes the procedures that have no `End Sub` (code being typed) without adding or moving a line: the closer is put in
+ * front of the next procedure's header on its own line, or after the last line. `ends` gives the real last line of each
+ * repaired procedure (by header line), since the parser would report the repaired line.
+ */
+function closeOpenProcedures(code: string): { code: string; ends: Map<number, number> } {
+  const lines = code.split('\n');
+  const ends = new Map<number, number>();
+  let open: { line: number; word: string } | null = null;
+  const closeBefore = (i: number) => {
+    if (!open) return;
+    ends.set(open.line, i);
+    open = null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    if (open && CLOSER.test(lines[i])) { open = null; continue; }
+    const h = HEADER.exec(lines[i]);
+    if (!h) continue;
+    if (open) {
+      lines[i] = `End ${open.word}: ${lines[i]}`;
+      closeBefore(i);
+    }
+    open = { line: i + 1, word: h[1].split(/\s+/)[0].replace(/^./, c => c.toUpperCase()) };
+  }
+  if (open) {
+    const last = open as { line: number; word: string };
+    ends.set(last.line, lines.length);
+    lines.push(`End ${last.word}`);
+  }
+  return { code: lines.join('\n'), ends };
+}
+
 /** Indexes one module's code; null when the lenient parse gives no AST. */
 export function indexModule(name: string, kind: ModuleIndex['kind'], code: string): ModuleIndex | null {
-  const { ast } = parseModuleLenient(code, name);
+  const repaired = closeOpenProcedures(code);
+  const { ast } = parseModuleLenient(repaired.code, name);
   if (!ast) return null;
+  for (const p of ast.procedures) {
+    const end = repaired.ends.get(p.line);
+    if (end !== undefined) p.endLine = end;
+  }
   const symbols: Sym[] = [];
   for (const v of ast.variables) symbols.push(varSym(v, name, v.scope === 'public' ? 'public' : 'private'));
   for (const c of ast.consts) {
@@ -159,7 +199,7 @@ export class ProjectIndex {
     return undefined;
   }
 
-  /** The index of a form, module or class; stale by up to 300 ms, and the last good one when the text does not parse. */
+  /** The index of a form, module or class; stale by up to 300 ms (so its line ranges may be those of older text), and the last good one when the text does not parse. */
   module(name: string): ModuleIndex | null {
     const src = this.find(name);
     if (!src) return null;

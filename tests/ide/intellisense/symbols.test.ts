@@ -105,4 +105,25 @@ describe('symbol index', () => {
     vi.advanceTimersByTime(250);
     expect(ix.module('Form1')!.symbols.some(s => s.name === 'Added')).toBe(true);
   });
+
+  test('an unclosed last Sub still has its parameter and locals from the lines inside it', () => {
+    const code = 'Private Sub Typing(ByVal n As Long)\n  Dim total As Long\n  total = n\n  ';
+    const ix = new ProjectIndex(() => project(code));
+    expect(ix.module('Form1')!.procs[0]).toMatchObject({ name: 'Typing', line: 1, endLine: 4 });
+    expect(ix.resolveName('Form1', 3, 'total')).toMatchObject({ kind: 'variable', type: 'Long' });
+    expect(ix.resolveName('Form1', 3, 'n')).toMatchObject({ kind: 'parameter' });
+  });
+
+  test('an unclosed Sub followed by a closed Sub: both are indexed, each with its own range and locals', () => {
+    const code = 'Sub A(x As Long)\n  Dim a1 As Long\n\nSub B(y As Long)\n  Dim b1 As Long\nEnd Sub\n';
+    const idx = indexModule('Form1', 'form', code)!;
+    expect(idx.procs.map(p => [p.name, p.line, p.endLine])).toEqual([['A', 1, 3], ['B', 4, 6]]);
+    expect(idx.procs[0].locals.map(l => l.name)).toEqual(['x', 'a1']);
+    expect(idx.procs[1].locals.map(l => l.name)).toEqual(['y', 'b1']);
+    expect(idx.symbols.filter(s => s.kind === 'procedure').map(s => s.name)).toEqual(['A', 'B']);
+    const ix = new ProjectIndex(() => project(code));
+    expect(ix.resolveName('Form1', 5, 'b1')).toBeDefined();
+    expect(ix.resolveName('Form1', 5, 'a1')).toBeUndefined();
+    expect(ix.resolveName('Form1', 2, 'a1')).toBeDefined();
+  });
 });
