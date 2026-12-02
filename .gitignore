@@ -9,3 +9,4 @@ src-tauri/target/
 
 # Blog drafts (published on stigern.net, kept locally)
 blog/
+site/
