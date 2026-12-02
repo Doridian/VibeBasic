@@ -42,9 +42,10 @@ test('unknown prop, type, invalid value and missing control warn', () => {
   const { p } = setup();
   const r = parseFormOps('{"ops":[{"op":"add","type":"Label","props":{"Foo":1}},{"op":"add","type":"Gizmo"},{"op":"add","type":"CommandButton","name":"cmdOK","props":{"Left":"abc"}},{"op":"delete","name":"Label9"}]}', p.forms[0]) as any;
   expect(r.warnings).toEqual(['Ignored unknown property Foo on Label.', 'Ignored unknown control type Gizmo.',
-    'Ignored invalid value "abc" for Left on cmdOK (a whole number).', 'Ignored delete of missing control Label9.']);
-  // every one is also a problem for the check-and-fix round
-  expect(r.issues).toEqual(r.warnings);
+    'Ignored invalid value "abc" for Left on cmdOK (a whole number).', 'Ignored delete of missing control Label9.',
+    'Put a new control that had no position below the one added before it.']);
+  // every one but the placement note is also a problem for the check-and-fix round
+  expect(r.issues).toEqual(r.warnings.slice(0, 4));
 });
 test('taken name is renamed', () => {
   const { p } = setup();
@@ -245,4 +246,22 @@ test('SSTab TabCaptions (plural) is TabCaption, and the captions set the number 
   expect(r.ok).toBe(true);
   expect(r.issues ?? []).toEqual([]);
   expect(r.ops[0].props).toMatchObject({ TabCaption: ['General', 'Advanced'], Tabs: 2 });
+});
+
+test('"place" inside props or as text is read; a new control with no position goes below the one added before it', () => {
+  const r = parseFormOps(JSON.stringify({ ops: [
+    { op: 'add', type: 'TextBox', name: 'txtA', props: { Left: 240, Top: 240, Width: 2400, Height: 315 } },
+    { op: 'add', type: 'Label', name: 'lblB', props: { Caption: 'B', Height: 255, place: 'below txtA', gap: 480 } },
+    { op: 'add', type: 'Label', name: 'lblC', props: { Caption: 'C', Height: 255 }, place: 'rightOf lblB' },
+    { op: 'add', type: 'Label', name: 'lblD', props: { Caption: 'D', Height: 255 } },
+    { op: 'add', type: 'Timer', name: 'tmr1', props: {} },
+  ] }), setup().p.forms[0]) as any;
+  expect(r.ok).toBe(true);
+  expect(r.issues ?? []).toEqual([]);
+  const at = (n: string) => r.ops.find((o: any) => o.name === n).props;
+  expect(at('lblB')).toMatchObject({ Left: 240, Top: 240 + 315 + 480 });
+  expect(at('lblC').Top).toBe(at('lblB').Top);
+  expect(at('lblC').Left).toBeGreaterThan(240);
+  expect(at('lblD').Top).toBe(at('lblC').Top + 255 + 120);
+  expect(at('tmr1').Top).toBeUndefined();
 });

@@ -200,7 +200,7 @@ function parseJsonLoose(reply: string): { value: unknown } | { reason: string } 
 const OP_ALIASES: Record<string, string> = {
   remove: 'delete', update: 'set', modify: 'set', change: 'set', move: 'set', edit: 'set', create: 'add', insert: 'add',
 };
-const OP_KEYS = new Set(['op', 'type', 'name', 'container', 'index', 'props', 'tab', 'place']);
+const OP_KEYS = new Set(['op', 'type', 'name', 'container', 'index', 'props', 'tab', 'place', 'gap', 'align']);
 /** The keys of a "menu" op and the Menu properties they set. */
 const MENU_KEYS: Record<string, string> = { caption: 'Caption', checked: 'Checked', enabled: 'Enabled', visible: 'Visible', windowlist: 'WindowList' };
 /** The op's props; without a `props` object, loose top-level keys (e.g. {"op":"set","name":"X","Caption":"y"}) count. */
@@ -210,6 +210,37 @@ function propsOf(raw: Record<string, unknown>): Record<string, unknown> {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** "below txtName", "rightOf: lblA", "right of lblA" as the object resolvePlace reads; null when it is not one. */
+function placeText(t: string): Record<string, unknown> | null {
+  const m = /^\s*(below|under|above|right\s*of|left\s*of|rightof|leftof)\s*:?\s*([A-Za-z_]\w*(?:\(\d+\))?)\s*$/i.exec(t);
+  return m ? { [m[1].replace(/\s+/g, '').toLowerCase()]: m[2] } : null;
+}
+
+/** An op whose "place" sits inside props (with its gap and align), or is text: the same op with an op-level place object. */
+function liftPlace(raw: Record<string, unknown>): Record<string, unknown> {
+  let out = raw;
+  const props = isObj(raw.props) ? raw.props : null;
+  const placeKey = props ? Object.keys(props).find(k => k.toLowerCase() === 'place') : undefined;
+  if (raw.place === undefined && props && placeKey !== undefined) {
+    const rest = { ...props };
+    const extra: Record<string, unknown> = {};
+    for (const k of Object.keys(rest)) if (/^(gap|align)$/i.test(k)) { extra[k.toLowerCase()] = rest[k]; delete rest[k]; }
+    const inner = rest[placeKey];
+    delete rest[placeKey];
+    out = { ...raw, props: rest, place: isObj(inner) ? { ...extra, ...inner } : typeof inner === 'string' ? { text: inner, ...extra } : inner };
+  }
+  // text: "below txtName" (with an op-level or lifted gap and align)
+  const pl = out.place;
+  const text = typeof pl === 'string' ? pl : isObj(pl) && typeof pl.text === 'string' ? pl.text : null;
+  if (text !== null) {
+    const dir = placeText(text);
+    const extra = isObj(pl) ? Object.fromEntries(Object.entries(pl).filter(([k]) => k !== 'text')) : {};
+    for (const k of ['gap', 'align']) if (out[k] !== undefined && extra[k] === undefined) extra[k] = out[k];
+    out = { ...out, place: dir ? { ...extra, ...dir } : pl };
+  }
+  return out;
+}
 const nameKey = (n: string, i: number | null) => `${n.toLowerCase()}#${i ?? ''}`;
 const label = (n: string, i: number | null) => (i === null ? n : `${n}(${i})`);
 
@@ -415,10 +446,14 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
   // further on (an autosize after a caption change is meant).
   const seen = new Set<string>();
   let repeated = 0, prevKey: string | null = null;
-  for (const raw of rawOps) {
-    if (!isObj(raw) || typeof raw.op !== 'string') continue;
+  /** The last control each container got in this answer (for a new control the answer gave no position). */
+  const lastIn = new Map<string, ControlDef>();
+  let flowed = 0;
+  for (const rawOp of rawOps) {
+    if (!isObj(rawOp) || typeof rawOp.op !== 'string') continue;
+    const raw = liftPlace(rawOp);
     const key = JSON.stringify(raw);
-    const low = raw.op.trim().toLowerCase();
+    const low = String(raw.op).trim().toLowerCase();
     let kind = OP_ALIASES[low] ?? low;
     if (kind === 'set' && isFormItself(raw.name)) kind = 'form';
     const creates = kind === 'add' || kind === 'menu';
@@ -529,7 +564,17 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
       work.controls.push(added);
       addedProps.set(added.id, props);
       if (raw.place !== undefined) Object.assign(props, resolvePlace(work, added, raw.place, byName, r, props));
+      else {
+        // no Left, Top or place at all: below the control added before it in the same container, not on top of the others
+        const prev = lastIn.get(`${parent?.id ?? ''}|${tab ?? ''}`);
+        const flows = type !== 'Menu' && !isLine(added) && !CONTROL_TYPES[type].invisibleAtRuntime && !isDocked(added);
+        if (prev && flows && props.Left === undefined && props.Top === undefined) {
+          Object.assign(props, resolvePlace(work, added, { below: label(prev.name, prev.index) }, byName, r, props));
+          flowed++;
+        }
+      }
       Object.assign(added.props, props);
+      if (type !== 'Menu' && !isLine(added) && !CONTROL_TYPES[type].invisibleAtRuntime && !isDocked(added)) lastIn.set(`${parent?.id ?? ''}|${tab ?? ''}`, added);
       ops.push({ op: 'add', type, name, index, container, props, ...(tab !== undefined ? { tab } : {}) });
       if (renamedFrom) { alias.set(renamedFrom.key, renamedFrom.to); renamed.push({ from: renamedFrom.from, to: renamedFrom.to }); }
     } else if (kind === 'set' || kind === 'delete') {
@@ -593,6 +638,7 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
   if (!ops.length && code === null) {
     return warnings.length ? { ...fail, raw: `${reply}\n\nIgnored:\n${warnings.join('\n')}`, ...(issues.length ? { issues } : {}) } : fail;
   }
+  if (flowed) warnings.push(`Put ${flowed === 1 ? 'a new control' : `${flowed} new controls`} that had no position below the one added before ${flowed === 1 ? 'it' : 'each'}.`);
   return { ok: true, ops, code, warnings, ...(typeof json.explanation === 'string' ? { explanation: json.explanation.trim().slice(0, 2000) } : {}), ...(codeChanges ? { codeChanges } : {}), ...(code !== null && text !== undefined ? { codeText: text } : {}), ...(codeSkipped ? { codeSkipped } : {}),
     ...(renamed.length ? { renamed } : {}), ...(issues.length ? { issues } : {}) };
 }

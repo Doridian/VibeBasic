@@ -19,6 +19,7 @@ A bug hunt in the AI assistant against a new local model (a vision model on vLLM
 - Form mode lines up a control that is 1 to 60 twips out of line with a similar neighbour itself, instead of asking the AI for another round. A move that would cause any new layout problem is left to the AI.
 - A colour or look property that a control type does not have (ForeColor on a CommandButton, GridLines on a DataGrid) is a note in the preview, not a reason for another AI round. So are uneven gaps on their own: a title or a section break makes them uneven on purpose.
 - Form mode and the AI Wizard ask the AI again when a button they add has no Click procedure, or a button or menu item has an empty one.
+- Form mode reads a "place" put inside props or written as text (`"place":"below txtName"`). A new control the answer gives no position at all goes below the control added before it, not on top of the others at the form's corner.
 - A plural property name for a list (`TabCaptions`) is read as the property (`TabCaption`), and an SSTab given only its captions gets as many tabs. The control list shows TabStrip Tabs and StatusBar Panels as JSON lists, one item per tab or panel.
 - `tests-live/`: five AI Wizard tasks. Each builds a whole program from the wizard's own request, starts it, types numbers, nothing and nonsense into every box, and clicks every button.
 
