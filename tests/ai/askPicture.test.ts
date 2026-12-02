@@ -152,3 +152,18 @@ test('uneven gaps alone are a note in the preview, not a check round; with anoth
   await p;
   expect(b.aiChat).toHaveBeenCalledTimes(1);
 });
+
+test('a label given a bigger font is made taller locally, in one AI call', async () => {
+  const BIG = '{"ops":[{"op":"add","type":"Label","name":"lblTitle","props":{"Caption":"HOTEL MANAGER","Left":240,"Top":1200,"Width":4200,"Height":375,"FontSize":18,"FontBold":true}}]}';
+  const b = fakeBackend({ model: 'big-font' }, async () => BIG);
+  const s = designer();
+  const p = askAi(s, b, { codeWindowFor: () => null });
+  await vi.waitFor(() => expect(document.querySelector('.ai-prompt')).toBeTruthy());
+  (document.querySelector('.ai-prompt') as HTMLTextAreaElement).value = 'add a big title';
+  btn('Ask AI')!.click();
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  expect(text()).toContain('Made lblTitle taller so that the text fits.');
+  btn('Cancel')!.click();
+  await p;
+  expect(b.aiChat).toHaveBeenCalledTimes(1);
+});

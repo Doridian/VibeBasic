@@ -54,6 +54,34 @@ export const captionText = (v: unknown): string =>
 /** Extra width in px a control needs around its caption text (borders, padding, the box of a CheckBox). */
 export const CAPTION_PAD: Partial<Record<ControlType, number>> = { CommandButton: 10, Label: 1, CheckBox: 22, OptionButton: 22, Frame: 22 };
 
+/** Extra height in px a control needs around one line of its text (borders and padding); types without one have no height rule. */
+const TEXT_VPAD: Partial<Record<ControlType, number>> = { Label: 0, CommandButton: 6, TextBox: 6, CheckBox: 2, OptionButton: 2 };
+
+/** The font size in points of a control (8 when it has no Font). */
+const fontSize = (c: ControlDef): number => (isFont(c.props.Font) ? c.props.Font.size : 8);
+
+/** The height in twips of one line of text in a control's font (13 px for 8 point, as the designer draws it). */
+const lineTwips = (c: ControlDef): number => Math.round(13 * fontSize(c) / 8) * TW;
+
+/** The Width in twips a control needs for its caption on one line, or 0 when it has no caption rule. */
+export function captionWidthNeed(c: ControlDef): number {
+  const pad = CAPTION_PAD[c.type];
+  const caption = captionText(c.props.Caption);
+  if (pad === undefined || !caption || (c.type === 'Label' && c.props.AutoSize === true)) return 0;
+  return (textWidthPx(caption, c.props.Font) + pad) * TW;
+}
+
+/** The Height in twips a control needs for one line of its text in its font, or 0 when it has no height rule (a word-wrapped or
+ *  AutoSize Label, a control without text). */
+export function textHeightNeed(c: ControlDef): number {
+  const pad = TEXT_VPAD[c.type];
+  if (pad === undefined) return 0;
+  if (c.type === 'Label' && (c.props.AutoSize === true || c.props.WordWrap === true)) return 0;
+  if (c.type !== 'TextBox' && !captionText(c.props.Caption)) return 0;
+  if (c.type === 'TextBox' && c.props.MultiLine === true) return 0;
+  return lineTwips(c) + pad * TW;
+}
+
 /** The smallest sensible Width and Height per type (twips); 0 = no rule. */
 const MIN_SIZE: Partial<Record<ControlType, [number, number]>> = {
   CommandButton: [375, 255], TextBox: [375, 255], Label: [120, 195], CheckBox: [255, 195], OptionButton: [255, 195],
@@ -132,15 +160,19 @@ export function layoutProblems(form: FormDef, only?: Set<string>): LayoutProblem
       if (min[1] && it.height < min[1]) add([name], `${name} is ${it.height} twips high; a ${c.type} needs at least ${min[1]}${c.type === 'CommandButton' ? ' (a normal one is 375 to 495)' : ''}.`, 'min-height');
     }
     // caption that does not fit
-    const pad = CAPTION_PAD[c.type];
     const caption = captionText(c.props.Caption);
-    if (pad !== undefined && caption && !(c.type === 'Label' && c.props.AutoSize === true)) {
-      const need = (textWidthPx(caption, c.props.Font) + pad) * TW;
+    const need = captionWidthNeed(c);
+    if (need) {
       const wrap = c.type === 'Label' && c.props.WordWrap === true;
-      const lineH = Math.round(13 * (isFont(c.props.Font) ? c.props.Font.size : 8) / 8) * TW;
+      const lineH = lineTwips(c);
       if (wrap ? Math.ceil(need / Math.max(1, it.width)) * lineH > it.height + TW : need > it.width + TW) {
         add([name], `The Caption "${caption}" of ${name} needs about ${Math.ceil(need / 15) * 15} twips but the ${c.type} is ${it.width} wide${wrap ? ` and ${it.height} high` : ''}; it is cut off.`, 'caption');
       }
+    }
+    // text taller than the control (a bigger font in a control of the default height)
+    const needH = textHeightNeed(c);
+    if (needH && needH > it.height + TW) {
+      add([name], `The text of ${name} (font size ${fontSize(c)}) needs about ${Math.ceil(needH / 15) * 15} twips of Height but the ${c.type} is ${it.height} high; it is cut off at the top or bottom.`, 'text-height');
     }
   }
 
@@ -240,6 +272,44 @@ export function snapNearMisses(form: FormDef, only?: Set<string>): Snap[] {
     c.props[s.prop] = s.value;
     const worse = layoutProblems(clone).some(p => !before.has(p.key));
     if (worse) c.props[s.prop] = old; else keep.push(s);
+  }
+  return keep;
+}
+
+/** A control made bigger here so that its text fits: the new Width and/or Height. */
+export interface Fit { control: ControlDef; props: { Width?: number; Height?: number } }
+
+const up15 = (n: number) => Math.ceil(n / 15) * 15;
+
+/**
+ * The 'caption' and 'text-height' problems of the touched controls resolved here, instead of a model round: the control gets the
+ * Width and/or Height its text needs (a bigger font in a control of the default size). Kept only when it makes no new problem
+ * of another kind (an overlap with the control below, past the form's edge); else the layout check reports it to the model.
+ */
+export function fitText(form: FormDef, only?: Set<string>): Fit[] {
+  const isTouched = (c: ControlDef) => !only || only.has(c.name.toLowerCase()) || only.has(nameOf(c).toLowerCase());
+  const fits: Fit[] = [];
+  for (const c of form.controls) {
+    if (!isTouched(c) || isDocked(c) || c.props.Visible === false) continue;
+    const size = sizeOf(c);
+    const props: Fit['props'] = {};
+    const needW = captionWidthNeed(c);
+    if (needW && !(c.type === 'Label' && c.props.WordWrap === true) && needW > size.width + TW) props.Width = up15(needW);
+    const needH = textHeightNeed(c);
+    if (needH && needH > size.height + TW) props.Height = up15(needH);
+    if (props.Width !== undefined || props.Height !== undefined) fits.push({ control: c, props });
+  }
+  if (!fits.length) return [];
+  const solved = (k: string) => /^(caption|text-height)\|/.test(k);
+  const before = new Set(layoutProblems(form).map(p => p.key));
+  const clone = structuredClone(form);
+  const keep: Fit[] = [];
+  for (const f of fits) {
+    const c = clone.controls.find(x => x.id === f.control.id)!;
+    const old = { Width: c.props.Width, Height: c.props.Height };
+    Object.assign(c.props, f.props);
+    const worse = layoutProblems(clone).some(p => !before.has(p.key) && !solved(p.key));
+    if (worse) { c.props.Width = old.Width; c.props.Height = old.Height; } else keep.push(f);
   }
   return keep;
 }

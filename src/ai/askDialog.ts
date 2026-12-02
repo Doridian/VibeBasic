@@ -15,7 +15,7 @@ import { buildCodeRequest, buildFixRequest, buildFormRequest, type FixError } fr
 import { detectServer, isVisionError, withDetected } from './detect';
 import { effortFor, retryEffort } from './effort';
 import { renderFormImage } from './formImage';
-import { layoutProblems, snapNearMisses } from './layoutCheck';
+import { fitText, layoutProblems, snapNearMisses } from './layoutCheck';
 import { LoopWatch } from './loopDetect';
 import { addAiLogEntry, newAiRequestId, describeRequest, finishAiLogEntry, type AiLogEntry, type AiLogMode } from './aiLog';
 import { isProse, questionMode, showAnswer } from './answerDialog';
@@ -778,6 +778,14 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
       const sets = snaps.map(sn => ({ op: 'set' as const, name: sn.control.name, index: sn.control.index, props: { [sn.prop]: sn.value } }));
       const note = `Lined up ${snaps.map(sn => `${sn.control.index === null ? sn.control.name : `${sn.control.name}(${sn.control.index})`} with ${sn.to}`).join(', ')}.`;
       parsed = { ...parsed, ops: [...parsed.ops, ...sets], warnings: [...parsed.warnings, note] };
+      try { proposed = applyFormOpsToClone(form, parsed); } catch { proposed = null; }
+    }
+    // text cut off by a bigger font (or a long caption): the control grows here when that harms nothing, instead of a model round
+    const fits = proposed ? fitText(proposed, touchedNames(parsed.ops, proposed)) : [];
+    if (fits.length) {
+      const sets = fits.map(f => ({ op: 'set' as const, name: f.control.name, index: f.control.index, props: { ...f.props } }));
+      const what = (f: (typeof fits)[number]) => `${f.control.index === null ? f.control.name : `${f.control.name}(${f.control.index})`} ${[f.props.Height !== undefined ? 'taller' : '', f.props.Width !== undefined ? 'wider' : ''].filter(Boolean).join(' and ')}`;
+      parsed = { ...parsed, ops: [...parsed.ops, ...sets], warnings: [...parsed.warnings, `Made ${fits.map(what).join(', ')} so that the text fits.`] };
       try { proposed = applyFormOpsToClone(form, parsed); } catch { proposed = null; }
     }
     const found = proposed ? layoutProblems(proposed, touchedNames(parsed.ops, proposed)).filter(p => !before.has(p.key)).slice(0, MAX_LAYOUT_PROBLEMS) : [];

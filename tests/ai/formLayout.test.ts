@@ -209,3 +209,36 @@ test('near-misses in a row or column are lined up locally; a move that would ove
   // lblB to Top 240 would overlap lblC (480 - 255 = 225 < 240 + 255)
   expect(snapNearMisses(g, new Set(['lblb'])).map(x => x.control.name)).not.toContain('lblB');
 });
+
+test('a bigger font in a control of the default height: the check says the text is cut off, and fitText makes it taller', async () => {
+  const { fitText, layoutProblems } = await import('../../src/ai/layoutCheck');
+  const { newControl, newForm } = await import('../../src/model/controls');
+  const f = newForm('Form1');
+  f.props.Height = 6000;
+  const t = newControl(f, 'Label', { left: 240, top: 120, width: 4500, height: 375 }, null);
+  t.name = 'lblTitle'; t.props.Caption = 'HOTEL'; t.props.Font = { name: 'MS Sans Serif', size: 18, bold: true, italic: false, underline: false, strikethrough: false };
+  f.controls.push(t);
+  const p = layoutProblems(f).find(x => x.key.startsWith('text-height|'));
+  expect(p?.text).toBe('The text of lblTitle (font size 18) needs about 435 twips of Height but the Label is 375 high; it is cut off at the top or bottom.');
+  expect(fitText(f, new Set(['lbltitle'])).map(x => [x.control.name, x.props])).toEqual([['lblTitle', { Height: 435 }]]);
+  // default sizes and fonts raise nothing
+  const g = newForm('Form1');
+  for (const [type, h] of [['Label', 255], ['TextBox', 285], ['CommandButton', 375], ['CheckBox', 255]] as const) {
+    const c = newControl(g, type, { left: 240, top: 240 + g.controls.length * 600, width: 1500, height: h }, null);
+    c.name = `${type}1`; if (type !== 'TextBox') c.props.Caption = 'Text'; g.controls.push(c);
+  }
+  expect(layoutProblems(g).filter(x => x.key.startsWith('text-height|'))).toEqual([]);
+});
+
+test('fitText leaves a control that would overlap its neighbour to the model', async () => {
+  const { fitText, layoutProblems } = await import('../../src/ai/layoutCheck');
+  const { newControl, newForm } = await import('../../src/model/controls');
+  const f = newForm('Form1');
+  const t = newControl(f, 'Label', { left: 240, top: 120, width: 4500, height: 375 }, null);
+  t.name = 'lblTitle'; t.props.Caption = 'HOTEL'; t.props.Font = { name: 'MS Sans Serif', size: 18, bold: true, italic: false, underline: false, strikethrough: false };
+  const x = newControl(f, 'TextBox', { left: 240, top: 520, width: 1500, height: 285 }, null); x.name = 'txtRoom';
+  f.controls.push(t, x);
+  // 120 + 435 = 555 would overlap txtRoom at 520
+  expect(fitText(f, new Set(['lbltitle']))).toEqual([]);
+  expect(layoutProblems(f, new Set(['lbltitle'])).some(p => p.key.startsWith('text-height|'))).toBe(true);
+});
