@@ -355,7 +355,7 @@ vbFixedDialog A dialog box border; the size cannot be changed
 vbFixedToolWindow A tool window with a small title bar; the size cannot be changed
 vbSizableToolWindow A tool window with a small title bar that can be resized` },
   { id: 'shape-border-style', info: 'BorderStyle of a Shape or Line', lines: `
-vbTransparent No line is drawn (also: the control shows what is behind it)
+vbTransparent No border line is drawn
 vbBSSolid A solid line
 vbBSDash A dashed line
 vbBSDot A dotted line
@@ -363,7 +363,7 @@ vbBSDashDot A line of alternating dashes and dots
 vbBSDashDotDot A line of a dash and two dots, repeated
 vbBSInsideSolid A solid line inside the edge of the shape` },
   { id: 'back-style', info: 'BackStyle: whether the control hides what is behind it', lines: `
-vbOpaque The control hides what is behind it (vbTransparent is its opposite)` },
+vbOpaque The background is painted and hides what is behind the control` },
   { id: 'startup-position', info: 'StartUpPosition: where the form first appears', lines: `
 vbStartUpManual The position set with Left and Top
 vbStartUpOwner The centre of the owner form
@@ -508,6 +508,14 @@ const NAMED_BY_PROP: Record<string, string> = {
   'CommandButton.Style': 'vbButtonStandard vbButtonGraphical',
 };
 
+/** A constant two properties share can need its own explanation in each (vbTransparent is a border line and a background). */
+const INFO_FOR_PROP: Record<string, Record<string, string>> = {
+  'BackStyle:0,1': {
+    vbTransparent: 'The background is not painted; what is behind the control shows through',
+    vbOpaque: 'The background is painted and hides what is behind the control',
+  },
+};
+
 let BY_PROP: Map<string, ConstantGroup | undefined> | undefined;
 let BY_ID: Map<string, ConstantGroup> | undefined;
 
@@ -529,6 +537,10 @@ function propertyGroup(type: ControlType, prop: string, enumValues: { value: num
   const entries = names && names.every((n, i) => CONSTANTS.get(n.toLowerCase()) === values[i])
     ? names.map(n => ENTRY_BY_NAME!.get(n.toLowerCase())!)
     : enumValues.map(e => ({ name: String(e.value), kind: 'constant' as const, value: String(e.value), info: plainLabel(e.label) }));
+  const own = INFO_FOR_PROP[`${prop}:${values.join(',')}`];
+  if (own && entries.every(e => e.name in own)) {
+    return { id: `prop:${type}.${prop}`, info: `${prop} of a ${type}`, constants: entries.map(e => ({ ...e, info: own[e.name] })) };
+  }
   // A group the property shares with a whole group of the interpreter's constants is that group
   for (const g of h.values()) {
     if (g.constants.length === entries.length && g.constants.every((c, i) => c === entries[i])) return g;

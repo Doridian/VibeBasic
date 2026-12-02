@@ -129,6 +129,11 @@ describe('the constant groups', () => {
     expect(constantGroupOfProperty('Form', 'Caption')).toBeUndefined();
     const back = constantGroup(constantGroupOfProperty('Label', 'BackStyle')!)!.constants;
     expect(back.map(c => c.name)).toEqual(['vbTransparent', 'vbOpaque']);
+    const border = constantGroup(constantGroupOfProperty('Line', 'BorderStyle')!)!.constants[0];
+    expect(border.name).toBe('vbTransparent');
+    expect(back[0].info).not.toBe(border.info);
+    expect(back[0].info).toMatch(/background/);
+    expect(border.info).toMatch(/border/);
     // a value VB6 names nothing for is its number with the Properties window label
     const shortcut = constantGroup(constantGroupOfProperty('Menu', 'Shortcut')!)!.constants;
     expect([shortcut[1].name, shortcut[1].info]).toEqual(['1', 'Ctrl+A']);
