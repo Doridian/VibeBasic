@@ -12,6 +12,8 @@ A bug hunt in the AI assistant against a new local model (a vision model on vLLM
 - The form prompt says that a TextBox's or Label's Alignment 1 is Right and 2 is Center, unlike a StatusBar panel's; "right-aligned" displays came out centred.
 - Form mode takes a colour as `"RGB(43, 43, 43)"` or `"#2B2B2B"` text too. Asked for a dark look, the model worked out the BGR number of a dark grey wrongly and coloured the form red.
 - A TabStrip answer that puts Frames inside the TabStrip is told the VB6 way (Frames on the form over the TabStrip, switched in its Click by `SelectedItem.Index`), instead of being sent to an SSTab. Code using `TabStrip1.Tab` is pointed to `SelectedItem.Index`.
+- The AI's language card says that `Load chk(n)` needs an index not loaded yet (`chk.UBound + 1`). A generated to-do list loaded element 0, which already existed, and stopped with error 360.
+- The AI code check catches `Chr(n)` of a number past 255, which raises error 5, and suggests `ChrW`. A generated to-do list marked done tasks with `Chr(271)` and failed on its first Add.
 - Replies whose thinking was opened by the chat template (only a closing `</think>`, as Ollama and LM Studio send for Qwen) no longer show the thinking as the answer. A `<think>` inside the answer, for example in a string, is kept.
 - Server errors are read in more shapes: vLLM's error object inside a stream (it showed as "interrupted"), a top-level `message` and FastAPI's `detail` lists. A model name the server does not have and a 503 while the model loads get a hint.
 

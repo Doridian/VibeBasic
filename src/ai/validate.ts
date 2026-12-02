@@ -648,6 +648,14 @@ export function validateCode(code: string, ctx: ValidateContext): string[] {
     report(syntaxProblem(line, bare && line > count ? '' : stmt, un ? unsupported(un[1]) : e.message));
   }
 
+  // Chr of a literal past 255 is error 5 at run time (VB6 too): ChrW takes the other characters
+  for (const [i, l] of bodyLines.entries()) {
+    const text = l.replace(/"[^"]*"/g, '""').replace(/'.*$/, '');
+    for (const m of text.matchAll(/(?<![\w.])Chr\$?\s*\(\s*(\d+)\s*\)/gi)) {
+      if (Number(m[1]) > 255) report(`Line ${i + 1}: Chr(${m[1]}) raises error 5 (Chr takes 0 to 255); use ChrW(${m[1]}) for other characters.`);
+    }
+  }
+
   const procs = listProcedures(code);
   const seen = new Set<string>();
   for (const p of procs) {

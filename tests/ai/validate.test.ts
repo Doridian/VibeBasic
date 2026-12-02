@@ -486,3 +486,9 @@ test('#14 on the MDI form the event-name autofix writes MDIForm_', () => {
   expect(autoFixEventNames('Private Sub MDIForm_Load()\nEnd Sub', mdi).notes).toEqual([]);
   expect(autoFixEventNames('Private Sub Form_KeyPress(KeyAscii As Integer)\nEnd Sub', mdi).notes).toEqual([]);   // no such MDI event
 });
+
+test('Chr of a literal past 255 is a problem (error 5 at run time); ChrW and Chr in strings are not', async () => {
+  const { validateCode } = await import('../../src/ai/validate');
+  const p = validateCode('Private Sub X()\n    Debug.Print Chr(271) & ChrW(10003) & "Chr(999)" & Chr$(65)\nEnd Sub', { moduleName: 'Module1', form: null });
+  expect(p.filter(x => x.includes('Chr('))).toEqual(['Line 2: Chr(271) raises error 5 (Chr takes 0 to 255); use ChrW(271) for other characters.']);
+});
