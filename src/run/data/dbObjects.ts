@@ -39,7 +39,8 @@ export interface AdoHost { connect(path: string): Promise<DbConnection> }
 const ROWS_SQL = /^\s*(select|with|values|pragma)\b/i;
 
 /** Every member a DAO Database answers (lower case). */
-export const DATABASE_MEMBERS: readonly string[] = ['name', 'recordsaffected', 'connect', 'updatable', 'version', 'execute', 'openrecordset', 'close'];
+const DATABASE_PROPS = ['name', 'recordsaffected', 'connect', 'updatable', 'version'];
+export const DATABASE_MEMBERS: readonly string[] = [...DATABASE_PROPS, 'execute', 'openrecordset', 'close'];
 
 export class DatabaseObject implements VBObject {
   readonly vbTypeName = 'Database';
@@ -47,7 +48,7 @@ export class DatabaseObject implements VBObject {
   private closed = false;
   constructor(private conn: DbConnection, private name: string) {}
 
-  hasMember(name: string): boolean { return ['name', 'recordsaffected', 'connect', 'updatable', 'version'].includes(name.toLowerCase()); }
+  hasMember(name: string): boolean { return DATABASE_PROPS.includes(name.toLowerCase()); }
 
   getMember(name: string, args: VBValue[]): VBValue {
     const l = name.toLowerCase();

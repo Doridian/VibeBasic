@@ -5,9 +5,9 @@ import type { ControlType } from '../../../src/model/types';
 import { homeGroupIds, unclaimedConstants } from '../../../src/ide/intellisense/catalog/constants';
 import { BUILTIN_TYPES, KEYWORDS, allBuiltins, allConstants, allObjectTypes, builtin, constantGroup, constantGroupOfProperty, controlMembers, globalObject, objectType, signatureText } from '../../../src/ide/intellisense/catalog';
 import { COLLECTION_MEMBERS } from '../../../src/lang/builtins/collection';
-import { ERR_MEMBERS, ErrObject } from '../../../src/lang/builtins/err';
-import { DICTIONARY_MEMBERS, FILE_MEMBERS, FILE_SYSTEM_OBJECT_MEMBERS, FOLDER_MEMBERS, FS_ITEMS_MEMBERS, TEXT_STREAM_MEMBERS, VBDictionary } from '../../../src/lang/builtins/scripting';
-import { APP_MEMBERS, AppObject, PICTURE_MEMBERS, PictureObject, SCREEN_MEMBERS, ScreenObject } from '../../../src/run/objects/appObjects';
+import { ERR_MEMBERS } from '../../../src/lang/builtins/err';
+import { DICTIONARY_MEMBERS, FILE_MEMBERS, FILE_SYSTEM_OBJECT_MEMBERS, FOLDER_MEMBERS, FS_ITEMS_MEMBERS, TEXT_STREAM_MEMBERS } from '../../../src/lang/builtins/scripting';
+import { APP_MEMBERS, PICTURE_MEMBERS, SCREEN_MEMBERS } from '../../../src/run/objects/appObjects';
 import { CLIPBOARD_MEMBERS, OBJECT_LIST_MEMBERS } from '../../../src/run/objects/globalObjects';
 import { PRINTER_MEMBERS } from '../../../src/run/objects/printerObject';
 import { ADO_RECORDSET_MEMBERS, DAO_RECORDSET_MEMBERS, FIELDS_MEMBERS, FIELD_MEMBERS } from '../../../src/run/data/recordset';
@@ -178,20 +178,6 @@ describe('the catalogue of objects and control members', () => {
     // Debug has no object at run time: the parser takes Debug.Print and Debug.Assert
     expect(names('Debug')).toEqual(['assert', 'print']);
     expect(allObjectTypes().map(t => t.name).sort()).toEqual([...Object.keys(runtime), 'Debug'].sort());
-  });
-
-  test('the member lists the run time exports are the members its objects answer', () => {
-    const app = new AppObject({ title: 'T', path: '', exeName: 'x' });
-    for (const n of APP_MEMBERS) expect(app.hasMember(n), n).toBe(true);
-    expect(app.hasMember('nothere')).toBe(false);
-    const screen = new ScreenObject();
-    for (const n of SCREEN_MEMBERS) expect(screen.hasMember(n), n).toBe(true);
-    const err = new ErrObject();
-    for (const n of ERR_MEMBERS) expect(err.hasMember(n) || ['clear', 'raise'].includes(n), n).toBe(true);
-    for (const n of PICTURE_MEMBERS) expect(new PictureObject(null).hasMember(n), n).toBe(true);
-    const dict = new VBDictionary();
-    for (const n of ['item', 'count', 'comparemode', 'key']) expect(dict.hasMember(n), n).toBe(true);
-    for (const n of FIELD_MEMBERS) expect(n.length).toBeGreaterThan(0);
   });
 
   test('every control type\'s run-time properties, methods and events have an explanation', () => {

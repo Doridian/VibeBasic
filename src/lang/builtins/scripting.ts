@@ -219,7 +219,7 @@ class FsItems implements VBObject {
   readonly defaultMember = 'Item';
   constructor(readonly vbTypeName: string, private list: VBObject[]) {}
   items(): VBObject[] { return this.list; }
-  hasMember(name: string): boolean { return ['count', 'item'].includes(name.toLowerCase()); }
+  hasMember(name: string): boolean { return FS_ITEMS_MEMBERS.includes(name.toLowerCase()); }
   getMember(name: string, args: VBValue[]): VBValue {
     switch (name.toLowerCase()) {
       case 'count': argc(args, 0, 0); return this.list.length;
