@@ -195,6 +195,14 @@ test('Enter after a fully typed member inserts a newline', async () => {
   key('Enter');
   expect(view.state.doc.line(2).text).toBe('  Text1.SetFocus');
   expect(view.state.doc.lines).toBe(2);
+  // a constant typed in full, though a longer one with the same start comes first in its group: Enter keeps it
+  set('Private Sub Command1_Click()\n  ');
+  type('MsgBox "Hi", vbYesNo');
+  await settle();
+  expect(shown()[0]).toBe('vbYesNo');
+  key('Enter');
+  expect(view.state.doc.line(2).text).toBe('  MsgBox "Hi", vbYesNo');
+  expect(view.state.doc.lines).toBe(3);
 });
 
 test('Escape closes the list; space and ( do not accept a suggestion', async () => {
@@ -216,4 +224,33 @@ test('Escape closes the list; space and ( do not accept a suggestion', async () 
   expect(view.state.doc.line(2).text).toBe('  Text1.SetF(');
   await settle();
   expect(completionStatus(view.state)).toBeNull();
+});
+
+test(', ) and = do not accept a suggestion; Tab accepts from an open list and indents without one', async () => {
+  for (const ch of [',', ')', '=']) {
+    set('Private Sub Command1_Click()\n  ');
+    type('Text1.Se');
+    await settle();
+    expect(completionStatus(view.state), ch).toBe('active');
+    type(ch);
+    expect(view.state.doc.line(2).text).toBe(`  Text1.Se${ch}`);
+  }
+  set('Private Sub Command1_Click()\n  ');
+  type('Text1.SetF');
+  await settle();
+  key('Tab');
+  expect(view.state.doc.line(2).text).toBe('  Text1.SetFocus');
+  await settle();
+  expect(completionStatus(view.state)).toBeNull();
+  key('Tab');                                                          // no list: Tab indents to the next stop
+  expect(view.state.doc.line(2).text).toBe('  Text1.SetFocus    ');
+});
+
+test('no list opens by itself inside a string or a comment', async () => {
+  for (const text of ['x = "Text1.', "x = 1 ' Text1.", 'Rem Me.WindowState = ', 'MsgBox "Hi, ']) {
+    set('Private Sub Command1_Click()\n  ');
+    type(text);
+    await settle();
+    expect(completionStatus(view.state), text).toBeNull();
+  }
 });

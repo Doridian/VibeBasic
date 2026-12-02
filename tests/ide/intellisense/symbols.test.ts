@@ -126,4 +126,27 @@ describe('symbol index', () => {
     expect(ix.resolveName('Form1', 5, 'a1')).toBeUndefined();
     expect(ix.resolveName('Form1', 2, 'a1')).toBeDefined();
   });
+
+  test('named() is inScope() filtered by name, through maps that are remade only when a module is re-indexed', () => {
+    const mod = 'Public Shared As Long\nPrivate Hidden As Long\nPublic count As Long\nPublic Sub Go()\nEnd Sub\n';
+    const other = { id: 'm2', name: 'Mod2', code: 'Public Shared As String\nPublic Sub Mod1()\nEnd Sub\n' };
+    let p = project(FORM, mod, {});
+    p.modules.push(other, { id: 'k', name: 'Class1', code: 'Public Shared As Long', kind: 'class' });
+    const spy = vi.fn(indexModule);
+    const ix = new ProjectIndex(() => p, undefined, spy);
+    for (const [m, line] of [['Form1', 16], ['Form1', 1], ['Mod1', 1], ['Mod2', 1], ['Class1', 1]] as const) {
+      for (const n of ['count', 'Shared', 'Hidden', 'Go', 'mod1', 'Form1', 'Class1', 'Text1', 'Blue', 'nothing']) {
+        expect(ix.named(m, line, n), `${m}:${line} ${n}`).toEqual(ix.inScope(m, line).filter(s => s.name.toLowerCase() === n.toLowerCase()));
+        expect(ix.resolveName(m, line, n)).toEqual(ix.inScope(m, line).find(s => s.name.toLowerCase() === n.toLowerCase()));
+      }
+    }
+    const calls = spy.mock.calls.length;
+    ix.resolveName('Form1', 1, 'Shared');
+    expect(spy.mock.calls.length).toBe(calls);                       // nothing re-indexed between lookups
+    // a module's change reaches the Public names
+    p = { ...p, modules: p.modules.map(m => (m.name === 'Mod1' ? { ...m, code: 'Public Fresh As Long\n' } : m)) };
+    vi.advanceTimersByTime(400);
+    expect(ix.resolveName('Form1', 1, 'Fresh')).toMatchObject({ module: 'Mod1' });
+    expect(ix.resolveName('Form1', 1, 'Shared')).toMatchObject({ module: 'Mod2' });
+  });
 });

@@ -184,6 +184,10 @@ interface Entry {
 
 export class ProjectIndex {
   private cache = new Map<string, Entry>();
+  /** Each module index's symbols by lower-case name, in their order (made once per index). */
+  private byName = new WeakMap<ModuleIndex, Map<string, Sym[]>>();
+  /** The Public symbols of the standard modules by lower-case name, in module order; remade when one of those indexes is rebuilt. */
+  private publics: { from: (ModuleIndex | null)[]; map: Map<string, Sym[]> } | null = null;
 
   /** `now` and `build` are injectable so the 300 ms throttle and the caching can be tested without waiting. */
   constructor(private getProject: () => Project, private now: () => number = () => Date.now(),
@@ -240,21 +244,66 @@ export class ProjectIndex {
     return out;
   }
 
+  private names(idx: ModuleIndex): Map<string, Sym[]> {
+    let map = this.byName.get(idx);
+    if (!map) {
+      map = new Map();
+      for (const s of idx.symbols) push(map, s);
+      this.byName.set(idx, map);
+    }
+    return map;
+  }
+
+  private publicNames(): Map<string, Sym[]> {
+    const from = this.getProject().modules.filter(m => m.kind !== 'class').map(m => this.module(m.name));
+    const kept = this.publics;
+    if (kept && kept.from.length === from.length && kept.from.every((x, i) => x === from[i])) return kept.map;
+    const map = new Map<string, Sym[]>();
+    for (const idx of from) for (const s of idx?.symbols ?? []) if (s.visibility === 'public') push(map, s);
+    this.publics = { from, map };
+    return map;
+  }
+
+  /** The names in scope at a line that are spelled `name` (any case), nearest first: `inScope` filtered by name, through maps. */
+  named(moduleName: string, line: number, name: string): Sym[] {
+    const key = lc(name);
+    const p = this.getProject();
+    const project: Sym[] = [];
+    for (const f of p.forms) if (lc(f.name) === key) project.push({ name: f.name, kind: 'form', module: f.name, line: 1 });
+    for (const m of p.modules) if (lc(m.name) === key) project.push({ name: m.name, kind: m.kind === 'class' ? 'class' : 'module', module: m.name, line: 1 });
+    const idx = this.module(moduleName);
+    if (!idx) return project;
+    const out: Sym[] = [];
+    const proc = idx.procs.find(x => line >= x.line && line <= x.endLine);
+    if (proc) for (const s of proc.locals) if (lc(s.name) === key) out.push(s);
+    out.push(...this.names(idx).get(key) ?? []);
+    // the module's own names came above; the other standard modules' Public ones follow
+    for (const s of this.publicNames().get(key) ?? []) if (lc(s.module) !== lc(idx.name)) out.push(s);
+    out.push(...project);
+    return out;
+  }
+
   /** A type or an enum declared anywhere in the project, by name; undefined when there is none. */
   findDeclared(name: string, kind: 'type' | 'enum'): Sym | undefined {
     const key = lc(name);
     const p = this.getProject();
     for (const m of [...p.forms, ...p.modules]) {
-      const hit = this.module(m.name)?.symbols.find(s => s.kind === kind && lc(s.name) === key);
+      const idx = this.module(m.name);
+      const hit = idx && this.names(idx).get(key)?.find(s => s.kind === kind);
       if (hit) return hit;
     }
     return undefined;
   }
 
   resolveName(moduleName: string, line: number, name: string): Sym | undefined {
-    const key = lc(name);
-    return this.inScope(moduleName, line).find(s => lc(s.name) === key);
+    return this.named(moduleName, line, name)[0];
   }
+}
+
+function push(map: Map<string, Sym[]>, s: Sym): void {
+  const k = lc(s.name);
+  const list = map.get(k);
+  if (list) list.push(s); else map.set(k, [s]);
 }
 
 /** Adds a form's controls to its index; a control array is one symbol with `isArray`. */

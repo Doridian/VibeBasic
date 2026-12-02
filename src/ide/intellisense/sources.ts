@@ -4,7 +4,7 @@
 // at a position. The lists open by themselves only when Auto List Members is on; Ctrl+J and Ctrl+Space open them always.
 
 import {
-  acceptCompletion, closeCompletion, completionStatus, moveCompletionSelection, selectedCompletion, startCompletion,
+  acceptCompletion, closeCompletion, completionStatus, currentCompletions, moveCompletionSelection, startCompletion,
   type Completion, type CompletionContext, type CompletionResult, type CompletionSource,
 } from '@codemirror/autocomplete';
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
@@ -66,12 +66,18 @@ function symOption(s: Sym): Completion {
   }
 }
 
-/** The options that start with what is typed (any case), in the given order; null when none does. */
+/**
+ * The options that start with what is typed (any case), in the given order, an option typed in full first (so `vbYesNo`
+ * selects vbYesNo, not vbYesNoCancel, which comes first in its group); null when none does.
+ */
 function result(options: Completion[], from: number, prefix: string, sort: boolean): CompletionResult | null {
   const p = lc(prefix);
   const hits = options.filter(o => lc(o.label).startsWith(p));
   if (!hits.length) return null;
-  return { from, options: sort ? hits.sort(byLabel) : hits, filter: false };
+  if (sort) hits.sort(byLabel);
+  const exact = hits.findIndex(o => lc(o.label) === p);
+  if (exact > 0) hits.unshift(...hits.splice(exact, 1));
+  return { from, options: hits, filter: false };
 }
 
 /** Adds options, the first of each name (any case) wins. */
@@ -239,15 +245,14 @@ export function intellisenseSources(env: ListEnv): CompletionSource[] {
 /**
  * The keys of the lists: Ctrl+J (List Members) and Ctrl+Space (Complete Word; Alt+Esc on a Mac, where Ctrl+Space switches the
  * input source); while a list is open, the arrows and Page Up/Down move in it, Escape closes it, and Enter chooses the selected
- * option, except when the word is already typed in full: then the list closes and Enter does `newline`.
+ * option, except when the word typed is already one of the options in full: then the list closes and Enter does `newline`.
  */
 export function listKeys(newline: Command): Extension {
   const enter: Command = view => {
     if (completionStatus(view.state) !== 'active') return false;
-    const sel = selectedCompletion(view.state);
     const head = view.state.selection.main.head;
-    const word = /\w*$/.exec(view.state.sliceDoc(view.state.doc.lineAt(head).from, head))![0];
-    if (sel && lc(sel.label) === lc(word)) {
+    const word = lc(/\w*$/.exec(view.state.sliceDoc(view.state.doc.lineAt(head).from, head))![0]);
+    if (word && currentCompletions(view.state).some(o => lc(o.label) === word)) {
       closeCompletion(view);
       return newline(view);
     }

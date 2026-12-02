@@ -38,7 +38,7 @@ function typeFromName(ix: ProjectIndex, moduleName: string, line: number, name: 
   if (!name) return null;
   const key = lc(name);
   if (key === 'variant' || key === 'object') return null;
-  const own = ix.inScope(moduleName, line).find(s => lc(s.name) === key && (s.kind === 'class' || s.kind === 'form' || s.kind === 'type'));
+  const own = ix.named(moduleName, line, name).find(s => s.kind === 'class' || s.kind === 'form' || s.kind === 'type');
   if (own) {
     if (own.kind === 'type') return { kind: 'udt', module: own.module, name: own.name };
     return own.kind === 'class' ? { kind: 'class', name: own.name } : { kind: 'form', name: own.name };
@@ -128,8 +128,7 @@ function afterEntry(e: Entry, args: boolean): TypeRef | null {
 
 /** The Sym that stands for a name at a line: the nearest, and a procedure that gives back a type before its Let and Set twins. */
 function lookup(ix: ProjectIndex, moduleName: string, line: number, name: string): Sym | undefined {
-  const key = lc(name);
-  const hits = ix.inScope(moduleName, line).filter(s => lc(s.name) === key);
+  const hits = ix.named(moduleName, line, name);
   const first = hits[0];
   if (first?.kind === 'procedure') return hits.find(s => s.kind === 'procedure' && s.returns) ?? first;
   return first;
