@@ -178,7 +178,7 @@ function safe<T>(fn: () => T): T | undefined {
 // ---------------------------------------------------------------------------
 
 /** The statement lists directly inside a statement (block bodies). */
-function innerLists(s: Stmt): Stmt[][] {
+export function innerLists(s: Stmt): Stmt[][] {
   const out: Stmt[][] = [];
   const o = s as unknown as Record<string, unknown>;
   if (Array.isArray(o.body)) out.push(o.body as Stmt[]);
@@ -189,7 +189,7 @@ function innerLists(s: Stmt): Stmt[][] {
 }
 
 /** The last source line a statement covers (its nested statements, ElseIf / Case lines, a For's Next line). */
-function lastLine(s: Stmt): number {
+export function lastLine(s: Stmt): number {
   const o = s as unknown as Record<string, unknown>;
   let n = Math.max(s.line, typeof o.nextLine === 'number' ? o.nextLine : 0);
   for (const key of ['branches', 'cases'] as const) {

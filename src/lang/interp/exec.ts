@@ -58,9 +58,12 @@ export class ResumeJump {
   constructor(readonly mode: 'resume' | 'next' | 'label', readonly label = '') {}
 }
 
-/** Set Next Statement (debugger.ts): goes up to the enclosing block that holds `stmt`, which runs next. */
+/**
+ * Set Next Statement (debugger.ts) or Edit and Continue: goes up to the enclosing block that holds `stmt`, which runs
+ * next; without `stmt`, to the end of the list `end` (the statement the program was stopped on was deleted).
+ */
 export class StmtJump {
-  constructor(readonly stmt: Stmt) {}
+  constructor(readonly stmt: Stmt | undefined, readonly end?: Stmt[]) {}
 }
 
 /** `'return'`: a `Return` going back to its GoSub (`gosub`). */
@@ -139,16 +142,28 @@ function procLabels(p: ProcDecl): Set<string> {
 }
 
 export function* execBlock(f: Frame, body: Stmt[], start = 0): Gen<Completion> {
+  const rt = f.run.rt;
   let i = start;
   while (i < body.length) {
-    const c = yield* execStmt(f, body[i]);
-    if (c === undefined) { i++; continue; }
+    const s = body[i];
+    const gen = rt.editGen;
+    const c = yield* execStmt(f, s);
+    if (c === undefined) {
+      if (rt.editGen === gen) i++;
+      else {
+        // Edit and Continue changed the code meanwhile: find the statement again in the (edited) list; if it is gone,
+        // go on with what is now where it was
+        const k = body.indexOf(s);
+        if (k >= 0) i = k + 1;
+      }
+      continue;
+    }
     if (c instanceof GotoJump) {
       const target = jumpTo(f, body, c.label);
       if (target !== undefined) { i = target + 1; continue; }
     }
     if (c instanceof StmtJump) {
-      const k = body.indexOf(c.stmt);
+      const k = c.stmt ? body.indexOf(c.stmt) : c.end === body ? body.length : -1;
       if (k >= 0) { i = k; continue; }   // the pause request of Set Next breaks there again
     }
     return c;
@@ -244,11 +259,22 @@ function* guardedCond(f: Frame, line: number, e: Expr, onResumeNext: boolean): G
       return truthy(yield* evalExpr(f, e));
     } catch (err) {
       const r = yield* handleError(f, err);
-      if (r === RETRY) continue;
+      if (r === RETRY) { e = editedCond(e); continue; }
       if (r === RESUME_NEXT) return onResumeNext;
       throw new Unwind(r);
     }
   }
+}
+
+/**
+ * Edit and Continue: conditions of running blocks replaced by an edit (old → new). The block reads the new one when it
+ * next evaluates it; a retry after an error in the old one (Continue) uses this.
+ */
+export const replacedConds = new WeakMap<Expr, Expr>();
+
+function editedCond(e: Expr): Expr {
+  for (let n = replacedConds.get(e); n !== undefined; n = replacedConds.get(e)) e = n;
+  return e;
 }
 
 /** Errors on their way to a handler in a caller, with the frame they are leaving (its outer statements let them pass). */
@@ -425,7 +451,7 @@ function takeJump(f: Frame): StmtJump | undefined {
   const j = rt.nextJump;
   if (j === undefined) return undefined;
   rt.nextJump = undefined;
-  return j.frame === f ? new StmtJump(j.stmt) : undefined;
+  return j.frame === f ? new StmtJump(j.stmt, j.end) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -713,7 +739,8 @@ function* declareLocals(f: Frame): Gen<void> {
       } catch (e) {
         // On Error has not run yet: the error is unhandled (RETRY on Continue) or goes to a caller (rethrown)
         const r = yield* handleError(f, e);
-        if (r !== RETRY) throw new Error('declareLocals: an error handler is active before the procedure body');
+        // a jump chosen in the break (Edit and Continue): the body starts from its beginning anyway
+        if (r !== RETRY && !(r instanceof StmtJump)) throw new Error('declareLocals: an error handler is active before the procedure body');
       }
     }
   }
@@ -756,13 +783,15 @@ function* execInner(f: Frame, s: Stmt): Gen<Completion> {
     case 'for': return yield* execFor(f, s);
     case 'forEach': return yield* execForEach(f, s);
     case 'do': {
-      const t = s.test;
       for (let first = true; ; first = false) {
         if (!first && atBoundary(f, s.line)) yield* boundary(f);
+        // the test is read each time: Edit and Continue may change it while the loop runs
+        let t = s.test;
         if (t && !t.atEnd && (yield* guardedCond(f, s.line, t.expr, t.mode === 'while')) !== (t.mode === 'while')) return;
         const c = yield* execBlock(f, s.body);
         if (c === 'exitDo') return;
         if (c !== undefined) return c;
+        t = s.test;
         if (t && t.atEnd && (yield* guardedCond(f, s.line, t.expr, t.mode !== 'while')) !== (t.mode === 'while')) return;
       }
     }
@@ -959,7 +988,10 @@ function* execJumpStmt(f: Frame, s: GotoStmt | ReturnStmt | OnGotoStmt | DebugAs
     case 'debugAssert': {
       // a made app leaves the statement out (the expression is not evaluated)
       if (f.rt.ignoreAsserts) return undefined;
-      if (!truthy(yield* evalExpr(f, s.cond))) yield* enterBreak(f, 'pause');
+      if (!truthy(yield* evalExpr(f, s.cond))) {
+        yield* enterBreak(f, 'pause');
+        return takeJump(f);
+      }
       return undefined;
     }
   }

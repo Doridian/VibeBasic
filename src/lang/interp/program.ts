@@ -87,8 +87,11 @@ export class Runtime {
   breakFrame?: Frame;
   /** Break watches (debugger.ts), asked at every statement boundary; null (the hot path skips it) when there are none. */
   watchHook: ((f: Frame) => Gen<boolean>) | null = null;
-  /** Set Next Statement, chosen in break mode: the statement of the break frame that runs next. */
-  nextJump?: { frame: Frame; stmt: Stmt };
+  /**
+   * Set Next Statement or Edit and Continue, chosen in break mode: the statement of the break frame that runs next, or
+   * (`end`, no `stmt`) the end of that running list.
+   */
+  nextJump?: { frame: Frame; stmt?: Stmt; end?: Stmt[] };
   /** Runs currently waiting in a time slice (`nextTick`); events arriving meanwhile are queued. */
   slicing = 0;
   /** Events that arrived during a time slice, started at the next event pump or when the run finishes. */

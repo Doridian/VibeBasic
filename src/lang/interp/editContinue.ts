@@ -4,9 +4,10 @@ import type { ModuleAst, ProcDecl, Stmt } from '../ast';
 import { compileProblems } from '../compileCheck';
 import { VBSyntaxError } from '../errors';
 import { parseModule } from '../parser';
-import { forgetCaches } from './exec';
+import { innerLists, lastLine } from './debugger';
+import { forgetCaches, replacedConds } from './exec';
 import type { Runtime, SourceModule } from './program';
-import { ProcRef, PropRef, lc, type ModuleScope } from './scope';
+import { ProcRef, PropRef, lc, type Frame, type ModuleScope } from './scope';
 
 const LINE_KEYS = new Set(['line', 'endLine', 'nextLine', 'col']);
 
@@ -34,6 +35,18 @@ export function lineMap(oldText: string, newText: string): (oldLine: number) => 
     else j++;
   }
   return (oldLine: number) => map.get(oldLine) ?? null;
+}
+
+/** Like `lineMap`, but a deleted or changed line maps to the line after the nearest line above it that was kept. */
+function lineMapper(oldText: string, newText: string): (oldLine: number) => number {
+  const map = lineMap(oldText, newText);
+  return (n: number) => {
+    for (let k = n; k >= 1; k--) {
+      const m = map(k);
+      if (m !== null) return k === n ? m : m + 1;
+    }
+    return 1;
+  };
 }
 
 /** Module-level declarations equal (procedures and line numbers ignored). */
@@ -81,8 +94,12 @@ interface ModuleEdit {
   running: Set<ProcDecl>;
   /** A procedure was added or removed, or a signature changed. */
   interfaceChanged: boolean;
+  /** Old line to new line (set when a frame runs code of this module). */
+  mapLine?: (oldLine: number) => number;
+  /** The procedure the program is stopped in, when its code changed. */
+  stopped?: StoppedPlan;
 }
-interface EditPlan { edits: ModuleEdit[] }
+interface EditPlan { edits: ModuleEdit[]; breakLine?: number }
 
 const procKey = (p: ProcDecl): string => `${p.kind}|${p.property ?? ''}|${lc(p.name)}`;
 
@@ -90,7 +107,7 @@ const procKey = (p: ProcDecl): string => `${p.kind}|${p.property ?? ''}|${lc(p.n
 const sourceModules = (rt: Runtime): ModuleScope[] => rt.moduleList.filter(m => m.key === lc(m.sourceName));
 
 /** Decides what an edit does, changing nothing: a plan to commit, or why it cannot be applied. */
-export function planEdits(rt: Runtime, changes: SourceModule[], _breakLine?: number): EditPlan | Exclude<EditResult, { kind: 'applied' }> {
+export function planEdits(rt: Runtime, changes: SourceModule[], breakLine?: number): EditPlan | Exclude<EditResult, { kind: 'applied' }> {
   const edits: ModuleEdit[] = [];
   for (const c of changes) {
     const m = rt.modules.get(lc(c.name));
@@ -106,28 +123,44 @@ export function planEdits(rt: Runtime, changes: SourceModule[], _breakLine?: num
     }
     edits.push({ module: m, text: c.source, ast, kept: [], running: new Set(), interfaceChanged: false });
   }
-  if (edits.length === 0) return { edits };
+  if (edits.length === 0) return { edits, breakLine };
 
   const problem = compileProblems(sourceModules(rt).map(m => ({
     name: m.name, kind: m.kind, ast: edits.find(e => e.module === m)?.ast ?? m.ast,
   })))[0];
   if (problem) return { kind: 'compileError', module: problem.module, line: problem.line, message: problem.message };
 
-  const onFrames = new Set<ProcDecl>();
-  for (const run of rt.runs) for (const f of run.frames) if (f.proc) onFrames.add(f.proc);
+  // the frame stopped in break mode may run edited code (its place is mapped); a procedure on any other frame may only move
+  const bf = rt.breakFrame;
+  const onFrames = new Set<ProcDecl>(), onOtherFrames = new Set<ProcDecl>();
+  for (const run of rt.runs) {
+    for (const f of run.frames) {
+      if (!f.proc) continue;
+      onFrames.add(f.proc);
+      if (f !== bf) onOtherFrames.add(f.proc);
+    }
+  }
 
   for (const e of edits) {
+    const oldText = rt.sources.get(e.module.key)!;
     // compare with a fresh parse of the running text: the running AST carries what the interpreter noted on it
-    const old = parseModule(rt.sources.get(e.module.key)!, e.module.name, rt.condConsts);
+    const old = parseModule(oldText, e.module.name, rt.condConsts);
     if (!declarationsEqual(old, e.ast)) return { kind: 'restart', reason: `You changed the declarations at the top of ${e.module.name}.` };
+    if (e.module.ast.procedures.some(p => onFrames.has(p))) e.mapLine = lineMapper(oldText, e.text);
     const byKey = new Map(e.ast.procedures.map(p => [procKey(p), p]));
     const matched = new Map<ProcDecl, ProcDecl>();   // new → running
     for (let i = 0; i < old.procedures.length; i++) {
       const op = old.procedures[i], live = e.module.ast.procedures[i];
       const np = byKey.get(procKey(op));
       if (onFrames.has(live)) {
-        if (!np || !same(op, np)) return { kind: 'restart', reason: `The procedure ${live.name} is running.` };
-        e.running.add(live);
+        const changed = !np || !same(op, np);
+        if (!changed) e.running.add(live);
+        else if (!np || onOtherFrames.has(live) || !signatureEqual(op, np)) return { kind: 'restart', reason: `The procedure ${live.name} is running.` };
+        else {
+          const sp = planStopped(rt, bf!, live, op, np, e.mapLine!, breakLine);
+          if (typeof sp === 'string') return { kind: 'restart', reason: sp };
+          e.stopped = sp;
+        }
       }
       if (!np) { e.interfaceChanged = true; continue; }
       matched.set(np, live);
@@ -136,7 +169,266 @@ export function planEdits(rt: Runtime, changes: SourceModule[], _breakLine?: num
     e.kept = e.ast.procedures.map(np => matched.get(np));
     if (e.kept.includes(undefined)) e.interfaceChanged = true;
   }
-  return { edits };
+  return { edits, breakLine };
+}
+
+// ---------------------------------------------------------------------------
+// The procedure the program is stopped in
+// ---------------------------------------------------------------------------
+
+/** A statement and the list that holds it. */
+interface Place { list: Stmt[]; index: number; stmt: Stmt }
+
+const covers = (s: Stmt, line: number): boolean => s.line <= line && line <= lastLine(s);
+const covering = (list: Stmt[], line: number): Stmt[] => list.filter(s => covers(s, line));
+
+/**
+ * Where `line` is in `body`: the running block statements from the body down, then the statement on the line. A block
+ * on its own header line, or on its Next / ElseIf / Case line, is the statement itself (it is not inside its body).
+ */
+function placesAt(body: Stmt[], line: number): Place[] {
+  const out: Place[] = [];
+  let list = body;
+  for (;;) {
+    const index = list.findIndex(s => covers(s, line));
+    if (index < 0) return out;
+    const stmt = list[index];
+    out.push({ list, index, stmt });
+    if (line === stmt.line) return out;
+    const inner = innerLists(stmt).find(l => l.some(x => covers(x, line)));
+    if (!inner) return out;
+    list = inner;
+  }
+}
+
+/** The places from `body` down to `target` (a statement, or a list: then the blocks around it), found by identity. */
+function placesTo(body: Stmt[], target: Stmt | Stmt[]): Place[] | null {
+  if (body === target) return [];
+  for (let index = 0; index < body.length; index++) {
+    const stmt = body[index];
+    if (stmt === target) return [{ list: body, index, stmt }];
+    for (const l of innerLists(stmt)) {
+      const rest = placesTo(l, target);
+      if (rest) return [{ list: body, index, stmt }, ...rest];
+    }
+  }
+  return null;
+}
+
+/** The running block statements of a frame from the procedure body down, then its current statement last. */
+export function openChain(f: Frame): Stmt[] {
+  return f.proc ? placesAt(f.proc.body, f.line).map(p => p.stmt) : [];
+}
+
+/**
+ * The lists of `op`, a fresh parse of the code the procedure runs (the same shape), that are at the place of `lists`: the
+ * procedure body, then each a list inside the statement of the place before.
+ */
+function parallel(op: Stmt[], places: Place[], lists: Stmt[][]): Stmt[][] {
+  const out = [op];
+  for (let j = 1; j < lists.length; j++) {
+    const slot = innerLists(places[j - 1].stmt).indexOf(lists[j]);
+    out.push(innerLists(out[j - 1][places[j - 1].index])[slot]);
+  }
+  return out;
+}
+
+/** Dim, Static and Const statements of a procedure, in order (a running frame has made its locals from them). */
+function localDecls(p: ProcDecl): unknown[] {
+  const out: unknown[] = [];
+  const walk = (list: Stmt[]) => {
+    for (const s of list) {
+      if (s.kind === 'dim' || s.kind === 'const') out.push([s.kind, s.decls]);
+      for (const l of innerLists(s)) walk(l);
+    }
+  };
+  walk(p.body);
+  return out;
+}
+
+/** A running block of the stopped frame and its counterpart in the new code, with the running list inside each. */
+interface OpenLevel { oldBlock: Stmt; newBlock: Stmt; oldInner: Stmt[]; newInner: Stmt[] }
+
+interface StoppedPlan {
+  frame: Frame;
+  live: ProcDecl;
+  np: ProcDecl;
+  levels: OpenLevel[];
+  /** The innermost running list. */
+  list: Stmt[];
+  /** Running statements kept as they are (same code), each with its counterpart in the new code. */
+  keep: [Stmt, Stmt][];
+  /** A running block kept, its fields taken from its counterpart in the new code (conditions, bodies). */
+  merge?: [Stmt, Stmt];
+  /** What runs next: a statement of the new code (or a kept one), the end of `list`, or nothing (carry on). */
+  jump?: Stmt | 'end';
+  /** The frame's current line in the new code. */
+  line: number;
+}
+
+const isBlock = (s: Stmt): boolean => innerLists(s).length > 0;
+
+/** The list of `nb` (the new code of the running block `ob`) that the program is in, given the old running list. */
+function innerOf(ob: Stmt, nb: Stmt, oldInner: Stmt[], at: number): Stmt[] | undefined {
+  if (ob.kind === 'if' && nb.kind === 'if') {
+    if (ob.elseBody === oldInner) return nb.elseBody;
+    return lastFrom(nb.branches, at)?.body;
+  }
+  if (ob.kind === 'select' && nb.kind === 'select') {
+    if (ob.elseBody === oldInner) return nb.elseBody;
+    return lastFrom(nb.cases, at)?.body;
+  }
+  return (nb as { body?: Stmt[] }).body;
+}
+
+/** The last item of `list` (statements, If branches, Cases) that starts on or before `line`. */
+function lastFrom<T extends { line: number }>(list: T[], line: number): T | undefined {
+  let best: T | undefined;
+  for (const b of list) if (b.line <= line) best = b;
+  return best;
+}
+
+/**
+ * Maps the stopped frame `f` of `live` (whose code `op` is changed to `np`) into the new code: each running block must
+ * be in the new code with the same header; the current statement maps to the statement at (or the first after) the
+ * mapped line in the innermost running list. A string is why the program cannot continue.
+ */
+function planStopped(rt: Runtime, f: Frame, live: ProcDecl, op: ProcDecl, np: ProcDecl, mapLine: (n: number) => number,
+  breakLine: number | undefined): StoppedPlan | string {
+  const name = live.name;
+  if (f.inHandler || f.gosubDepth > 0) return `${name} is running its error handler or a GoSub.`;
+  if (!same(localDecls(op), localDecls(np))) return `You changed a Dim, Static or Const in ${name}, which is running.`;
+  if (f.onError === 'goto' && !np.body.some(s => s.kind === 'label' && lc(s.name) === f.handlerLabel))
+    return `You removed the label of the error handler that ${name} has turned on.`;
+  const running = (line: number) => `You changed a block that is running (line ${line}).`;
+
+  // where the frame is: a jump chosen earlier in this break (Set Next, an earlier edit) counts as the current place
+  const pending = rt.nextJump?.frame === f ? rt.nextJump : undefined;
+  let places: Place[] | null;
+  let cur: Stmt | undefined;
+  if (pending?.stmt) places = placesTo(live.body, pending.stmt);
+  else if (pending?.end) places = placesTo(live.body, pending.end);
+  else places = placesAt(live.body, f.line);
+  if (!places || (places.length === 0 && !pending?.end)) return `${name} cannot go on from where it stopped after this edit.`;
+  if (!pending?.end) cur = places[places.length - 1].stmt;
+  const open = cur ? places.slice(0, -1) : places;
+  const known = pending !== undefined;   // the current statement is known by identity (not only by its line)
+  const curLine = pending?.stmt ? pending.stmt.line : f.line;
+  const at = breakLine ?? mapLine(curLine);
+
+  // the running blocks, from the procedure body down
+  const lists = places.map(p => p.list);
+  if (!cur) lists.push(pending!.end!);
+  const opLists = parallel(op.body, places, lists);
+  const levels: OpenLevel[] = [];
+  let newList = np.body;
+  for (let j = 0; j < open.length; j++) {
+    const ob = open[j].stmt, opb = opLists[j][open[j].index];
+    const oldInner = lists[j + 1];
+    const nb = lastFrom(newList, at);
+    if (!nb || !headerEqual(opb, nb) || (opb.kind === 'select' && nb.kind === 'select' && !same(opb.subject, nb.subject)))
+      return running(nb && nb.kind === ob.kind ? nb.line : mapLine(ob.line));
+    const newInner = innerOf(ob, nb, oldInner, at);
+    if (!newInner) return running(nb.line);
+    levels.push({ oldBlock: ob, newBlock: nb, oldInner, newInner });
+    newList = newInner;
+  }
+  const list = levels.length ? levels[levels.length - 1].oldInner : live.body;
+  const plan: StoppedPlan = { frame: f, live, np, levels, list, keep: [], line: at };
+
+  if (!cur) {
+    // the end of a list (an earlier edit deleted the statement the program was stopped on)
+    plan.jump = newList.find(s => s.line >= at) ?? 'end';
+    if (plan.jump !== 'end') plan.line = plan.jump.line;
+    return plan;
+  }
+  const opList = opLists[open.length];
+  const gOld = known ? covering(list, cur.line) : covering(list, f.line);
+  const gOp = gOld.map(s => opList[list.indexOf(s)]);
+  const gNew = covering(newList, at);
+  const idx = Math.max(0, gOld.indexOf(cur));
+  if (gNew.length > 0 && gNew.length === gOld.length && gNew.every((n, k) => same(gOp[k], n))) {
+    // the line the program is on is unchanged: its statements stay as they are
+    plan.keep = gOld.map((o, k) => [o, gNew[k]]);
+    if (known) plan.jump = cur;
+    return plan;
+  }
+  if (!known && (gOld.length > 1 || innerLists(cur).some(l => covering(l, f.line).length > 0)))
+    return `The line the program is stopped on has more than one statement (line ${at}).`;
+  const m = (gNew.length === gOld.length ? gNew[idx] : gNew[0]) ?? newList.find(s => s.line > at);
+  if (!m) { plan.jump = 'end'; return plan; }
+  const atHeader = known || f.line === cur.line;
+  const curOp = gOp[idx];
+  if (isBlock(cur) && m.kind === cur.kind) {
+    // a block on its own line: before it ran (its header line), or between its runs of the body (Next, Do, ElseIf, Case)
+    if (!atHeader && (!headerEqual(curOp, m) || (curOp.kind === 'select' && m.kind === 'select' && !same(curOp.subject, m.subject))))
+      return running(m.line);
+    plan.merge = [cur, m];
+    if (known) plan.jump = cur;
+    return plan;
+  }
+  if (m.line < at && isBlock(m)) return `The statement the program is stopped on moved into another block (line ${at}).`;
+  if (isBlock(cur) && !atHeader) return running(m.line);
+  plan.jump = m;
+  plan.line = m.line;
+  return plan;
+}
+
+/**
+ * Takes the code of `neu` into the running block `old`, keeping the object (the interpreter runs it). The If branches and
+ * Select cases keep their array and objects (a running If or Select holds them); a running list `oldInner` stays in
+ * place of its new counterpart `newInner`. Conditions replaced are noted for a retry after an error in them.
+ */
+function mergeBlock(old: Stmt, neu: Stmt, oldInner?: Stmt[], newInner?: Stmt[]): void {
+  if (old.kind === 'while' && neu.kind === 'while') replacedConds.set(old.cond, neu.cond);
+  if (old.kind === 'do' && neu.kind === 'do' && old.test && neu.test) replacedConds.set(old.test.expr, neu.test.expr);
+  if (old.kind === 'if' && neu.kind === 'if') old.branches.forEach((b, k) => { if (neu.branches[k]) replacedConds.set(b.cond, neu.branches[k].cond); });
+  const assign = (o: Record<string, unknown>, n: Record<string, unknown>) => {
+    for (const k of Object.keys(o)) if (!(k in n)) delete o[k];
+    for (const k of Object.keys(n)) {
+      const ov = o[k], nv = n[k];
+      if ((k === 'branches' || k === 'cases') && Array.isArray(ov) && Array.isArray(nv)) {
+        const items = nv.map((x, i) => { if (ov[i]) { assign(ov[i], x); return ov[i]; } return x; });
+        ov.splice(0, ov.length, ...items);
+      } else o[k] = nv;
+    }
+  };
+  assign(old as unknown as Record<string, unknown>, neu as unknown as Record<string, unknown>);
+  if (!oldInner || !newInner) return;
+  const o = old as unknown as { body?: Stmt[]; elseBody?: Stmt[]; branches?: { body: Stmt[] }[]; cases?: { body: Stmt[] }[] };
+  if (o.body === newInner) o.body = oldInner;
+  if (o.elseBody === newInner) o.elseBody = oldInner;
+  for (const b of [...(o.branches ?? []), ...(o.cases ?? [])]) if (b.body === newInner) b.body = oldInner;
+}
+
+/** Puts the new code into the procedure the program is stopped in, keeping its running statement lists and blocks. */
+function commitStopped(rt: Runtime, p: StoppedPlan): void {
+  const { live, np, levels, frame } = p;
+  forgetCaches(live);   // before the lists change: the label caches are keyed by them
+  const innerNew = levels.length ? levels[levels.length - 1].newInner : np.body;
+  for (const [o, n] of p.keep) {
+    innerNew[innerNew.indexOf(n)] = o;
+    copyLines(o, n);
+  }
+  if (p.merge) {
+    const [o, n] = p.merge;
+    innerNew[innerNew.indexOf(n)] = o;
+    mergeBlock(o, n);
+  }
+  for (let j = levels.length - 1; j >= 0; j--) {
+    const L = levels[j];
+    const parent = j === 0 ? np.body : levels[j - 1].newInner;
+    parent[parent.indexOf(L.newBlock)] = L.oldBlock;
+    mergeBlock(L.oldBlock, L.newBlock, L.oldInner, L.newInner);
+    L.oldInner.splice(0, L.oldInner.length, ...L.newInner);
+  }
+  live.body.splice(0, live.body.length, ...np.body);
+  const target = live as unknown as Record<string, unknown>;
+  for (const k of Object.keys(target)) if (!(k in np)) delete target[k];
+  Object.assign(live, { ...np, body: live.body });
+  if (p.jump === 'end') rt.nextJump = { frame, end: p.list };
+  else if (p.jump) rt.nextJump = { frame, stmt: p.jump };
+  frame.line = p.line;
 }
 
 /** Copies the line fields of `src` into `dst`, two ASTs of the same code (a running procedure whose text moved). */
@@ -189,6 +481,7 @@ export function commitEdits(rt: Runtime, plan: EditPlan): void {
       const live = e.kept[i];
       if (!live) return np;
       if (e.running.has(live)) { copyLines(live, np); return live; }
+      if (e.stopped?.live === live) { commitStopped(rt, e.stopped); return live; }
       // keep the ProcDecl object: its Static variables are keyed by it
       forgetCaches(live);
       const target = live as unknown as Record<string, unknown>;
@@ -196,6 +489,13 @@ export function commitEdits(rt: Runtime, plan: EditPlan): void {
       Object.assign(live, np);
       return live;
     });
+    // frames in procedures that only moved: their lines follow (the stopped frame: the code window's line when given)
+    for (const run of rt.runs) {
+      for (const f of run.frames) {
+        if (!f.proc || !e.running.has(f.proc)) continue;
+        f.line = f === rt.breakFrame && plan.breakLine !== undefined ? plan.breakLine : e.mapLine!(f.line);
+      }
+    }
     for (const m of rt.moduleList) {
       if (lc(m.sourceName) !== e.module.key) continue;
       m.ast = e.ast;

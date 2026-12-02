@@ -63,10 +63,11 @@ test('a changed module variable means restart', async () => {
   expect(host.lines()).toEqual(['old', 'old']);
 });
 
-test('a change to a running procedure means restart (for now)', async () => {
-  const { host, result } = await editAtBreak(mod1(FOO_OLD), p => p.applyEdits(mod1(FOO_OLD.replace('  Foo\nEnd Sub', '  Foo\n  Foo\nEnd Sub').replace('"old"', '"new"'))));
+test('a change to a caller on the stack means restart (for now)', async () => {
+  const old = src('Sub Main()', '  Foo', '  Debug.Print "main"', 'End Sub', 'Sub Foo()', '  Stop', 'End Sub');
+  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(old.replace('"main"', '"main2"'))));
   expect(result).toEqual({ kind: 'restart', reason: 'The procedure Main is running.' });
-  expect(host.lines()).toEqual(['old', 'old']);
+  expect(host.lines()).toEqual(['main']);
 });
 
 test('a Static variable keeps its value across an edit', async () => {
@@ -133,4 +134,134 @@ test('a running procedure below an edit reports its new line numbers', async () 
   await prog.runEvent('Module1', 'Main');
   expect(lines).toEqual([5, 8]);
   expect(host.lines()).toEqual(['a', 'b']);
+});
+
+/** Runs `entry` of `modules`, calling `hook` at every break (n counts from 1) and answering 'continue' (ends at the 21st). */
+async function debugRun(modules: SourceModule[], hook: (p: Program, n: number) => void, before?: (p: Program, h: TestHost) => void, entry = ['Module1', 'Main']) {
+  const host = new TestHost();
+  const prog = new Program(modules, host, TEST_OPTIONS);
+  let n = 0;
+  host.breakHook = () => {
+    if (++n > 20) prog.end();   // a test that loops on an error ends
+    else hook(prog, n);
+    return 'continue';
+  };
+  before?.(prog, host);
+  await prog.runEvent(entry[0], entry[1]);
+  return { prog, host, breaks: n };
+}
+
+test('an error stop, the line fixed, continue runs the fixed line with the locals kept', async () => {
+  const old = src('Sub Main()', '  a = 5', '  b = 0', '  Debug.Print a / b', '  Debug.Print "end"', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('a / b', 'a / 1'))); }, (_p, h) => { h.errorChoice = 'debug'; });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['[Error 11 at Module1:4] Division by zero', ' 5 ', 'end']);
+});
+
+const LOOP = src('Sub Main()', '  For i = 1 To 3', '    Debug.Print i', '  Next', '  Debug.Print "done"', 'End Sub');
+
+test('an edit inside a running For loop keeps the counter', async () => {
+  let r: EditResult | undefined;
+  const { host, breaks } = await debugRun(mod1(LOOP), (p, n) => { if (n === 1) r = p.applyEdits(mod1(LOOP.replace('Print i', 'Print i * 10'))); },
+    p => p.setBreakpoints('Module1', [3]));
+  expect(r).toEqual({ kind: 'applied' });
+  expect(breaks).toBe(3);
+  expect(host.lines()).toEqual([' 10 ', ' 20 ', ' 30 ', 'done']);
+});
+
+test('stopped on the Next line, an edit in the loop body lets the loop go on', async () => {
+  let r: EditResult | undefined;
+  const lines: number[] = [];
+  const { host } = await debugRun(mod1(LOOP), (p, n) => {
+    lines.push(p.debug.context()!.line);
+    if (n === 1) p.step('into');
+    if (n === 2) { p.setBreakpoints('Module1', []); r = p.applyEdits(mod1(LOOP.replace('Print i', 'Print "n" & i'))); }
+  }, p => p.setBreakpoints('Module1', [3]));
+  expect(lines).toEqual([3, 4]);
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual([' 1 ', 'n2', 'n3', 'done']);
+});
+
+test('a changed For bound in a running loop means restart', async () => {
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(LOOP), (p, n) => { if (n === 1) r = p.applyEdits(mod1(LOOP.replace('To 3', 'To 5'))); },
+    p => p.setBreakpoints('Module1', [3]));
+  expect(r).toEqual({ kind: 'restart', reason: 'You changed a block that is running (line 2).' });
+  expect(host.lines()).toEqual([' 1 ', ' 2 ', ' 3 ', 'done']);
+});
+
+test('an error in a Loop Until condition, fixed, runs the new test', async () => {
+  const old = src('Sub Main()', '  d = 0', '  Do', '    n = n + 1', '  Loop Until n / d > 2', '  Debug.Print n', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('n / d', 'n / 1'))); }, (_p, h) => { h.errorChoice = 'debug'; });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['[Error 11 at Module1:3] Division by zero', ' 3 ']);
+});
+
+test('F5 after an edit does not stop again on the same line', async () => {
+  const old = src('Sub Main()', '  a = 1', '  Debug.Print a', '  Debug.Print "x"', 'End Sub');
+  let r: EditResult | undefined;
+  const { host, breaks } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('Print a', 'Print a + 1'))); },
+    p => p.setBreakpoints('Module1', [3]));
+  expect(r).toEqual({ kind: 'applied' });
+  expect(breaks).toBe(1);
+  expect(host.lines()).toEqual([' 2 ', 'x']);
+});
+
+const AB = src('Sub Main()', '  For i = 1 To 2', '    Debug.Print "a" & i', '    Debug.Print "b" & i', '  Next', '  Debug.Print "done"', 'End Sub');
+
+test('deleting the line the program is stopped on goes on with the next line in that block', async () => {
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(AB), (p, n) => {
+    if (n === 1) { p.setBreakpoints('Module1', []); r = p.applyEdits(mod1(AB.replace('    Debug.Print "a" & i\n', ''))); }
+  }, p => p.setBreakpoints('Module1', [3]));
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['b1', 'b2', 'done']);
+});
+
+test('deleting the last line of a loop body the program is stopped on goes on with the loop', async () => {
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(AB), (p, n) => {
+    if (n === 1) { p.setBreakpoints('Module1', []); r = p.applyEdits(mod1(AB.replace('    Debug.Print "b" & i\n', ''))); }
+  }, p => p.setBreakpoints('Module1', [4]));
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['a1', 'a2', 'done']);
+});
+
+test('a second edit in the same break starts from the place the first one chose', async () => {
+  // the first edit deletes the last line of the loop body the program is stopped on (it goes on at the loop's end)
+  const e1 = AB.replace('    Debug.Print "b" & i\n', '');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(AB), (p, n) => {
+    if (n === 1) { p.setBreakpoints('Module1', []); p.applyEdits(mod1(e1)); r = p.applyEdits(mod1(e1.replace('"done"', '"done2"'))); }
+  }, p => p.setBreakpoints('Module1', [4]));
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['a1', 'a2', 'done2']);
+});
+
+test('an edit above the stop line keeps the place (breakLine given)', async () => {
+  // the line diff alone would match the old Stop with the inserted one
+  const old = src('Sub Main()', '  Stop', '  Debug.Print "z"', '  Stop', 'End Sub');
+  const edited = src('Sub Main()', '  Stop', '  Debug.Print "y"', '  Stop', '  Debug.Print "z"', '  Stop', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), (p, n) => { if (n === 1) r = p.applyEdits(mod1(edited), 4); });
+  expect(r).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['z']);
+});
+
+test('a changed Dim in the stopped procedure means restart (for now)', async () => {
+  const old = src('Sub Main()', '  Dim a As Integer', '  Stop', '  Debug.Print a', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('As Integer', 'As Long'))); });
+  expect(r).toEqual({ kind: 'restart', reason: 'You changed a Dim, Static or Const in Main, which is running.' });
+  expect(host.lines()).toEqual([' 0 ']);
+});
+
+test('an edit to a procedure running its error handler means restart', async () => {
+  const old = src('Sub Main()', '  On Error GoTo h', '  Error 5', '  Exit Sub', 'h:', '  Stop', '  Debug.Print "h"', '  Resume Next', 'End Sub');
+  let r: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), p => { r = p.applyEdits(mod1(old.replace('"h"', '"h2"'))); });
+  expect(r).toEqual({ kind: 'restart', reason: 'Main is running its error handler or a GoSub.' });
+  expect(host.lines()).toEqual(['h']);
 });
