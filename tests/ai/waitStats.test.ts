@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { hostKind, hostLabel, pingOnce, StreamStats } from '../../src/ai/waitStats';
+import { hostKind, hostLabel, pingOnce, STATS_ROWS, statsPanel, StreamStats } from '../../src/ai/waitStats';
 
 test('hostKind tells this PC, the LAN and the internet apart', () => {
   expect(hostKind('http://localhost:11434/v1')).toBe('this PC');
@@ -43,4 +43,20 @@ test('pingOnce measures one round trip per key, and a failed probe gives null', 
   expect(calls).toBe(1);
   expect(await pingOnce('b', () => Promise.reject(new Error('down')))).toBeNull();
   expect(await pingOnce('c', () => { throw new Error('no such method'); })).toBeNull();
+});
+
+// The panel is as tall as STATS_ROWS from the start: rows that came later made it, the animation beside it and the dialog grow
+test('the panel has room for every row it can show, and keeps one height while rows come and go', () => {
+  const s = new StreamStats(0);
+  s.add('content', 1000);
+  s.usage = { promptTokens: 1200, completionTokens: 300, reasoningTokens: 100, cachedTokens: 0 };
+  const all = s.lines(2000, { baseUrl: 'http://192.168.1.50:8000/v1', maxTokens: 1000 }, 3, { sofar: '12 lines', at: 'code' });
+  expect(all).toHaveLength(STATS_ROWS);
+  const panel = statsPanel();
+  const height = panel.el.style.height;
+  expect(height).toMatch(/^\d+px$/);
+  expect(parseInt(height, 10)).toBeGreaterThanOrEqual(STATS_ROWS * 13);
+  panel.update(all.slice(0, 4));
+  panel.update(all);
+  expect(panel.el.style.height).toBe(height);
 });

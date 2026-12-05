@@ -79,12 +79,20 @@ export class StreamStats {
   }
 }
 
-/** The panel: a sunken grey box of label and value rows, refreshed by `update`. */
+/** The most rows StreamStats.lines gives: Now, Time, Speed, Tokens, Answer, At, Budget, Prompt and Server. */
+export const STATS_ROWS = 9;
+const ROW_PX = 13, PAD_PX = 3;
+
+/**
+ * The panel: a sunken grey box of label and value rows, refreshed by `update`. It is as tall as all STATS_ROWS from the
+ * start, so the rows that come later (the answer's progress, the prompt size) do not make it grow: it did, and with it the
+ * animation stretched beside it (which then drew its scene again) and the whole waiting dialog.
+ */
 export function statsPanel(): { el: HTMLElement; update(rows: [string, string][]): void } {
   const el = h('div', {
     class: 'ai-wait-stats', 'aria-live': 'off',
-    style: 'flex:1 1 auto;min-width:240px;min-height:60px;box-sizing:border-box;padding:3px 6px;overflow:hidden;align-self:stretch;'
-      + 'display:grid;grid-template-columns:auto 1fr;column-gap:6px;align-content:start;font-size:11px;line-height:13px;'
+    style: `flex:1 1 auto;min-width:240px;height:${STATS_ROWS * ROW_PX + 2 * PAD_PX}px;box-sizing:border-box;padding:${PAD_PX}px 6px;overflow:hidden;align-self:flex-start;`
+      + `display:grid;grid-template-columns:auto 1fr;column-gap:6px;align-content:start;font-size:11px;line-height:${ROW_PX}px;`
       + 'box-shadow:inset -1px -1px #fff,inset 1px 1px #808080',
   });
   let shown = '';
