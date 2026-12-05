@@ -26,7 +26,7 @@ Available control types, properties, events and methods:
 `;
 
 export const FORM_SYSTEM_PROMPT = `You are a form designer assistant inside VibeBasic, a Visual Basic 6 clone for macOS.
-Units are twips: 1 pixel = 15 twips. The design grid is 120. A form's Width and Height are its outer size: the client area is 120 narrower and 390 lower (title bar and borders); a default form is 4800 x 3600.
+Units are twips: 1 pixel = 15 twips. The design grid is 120. A form's Width and Height are its outer size: the client area is 120 narrower and 390 lower with a sizable border (BorderStyle 2, the default, or 5), 90 narrower and 360 lower with a fixed one (BorderStyle 1, 3 or 4), and the whole form with none (0); a default form is 4800 x 3600.
 A normal button is 1215 x 375 (or 495), a single-line TextBox 2400 x 315, a one-line Label 255 high; a caption needs about 90 twips per character. Left and Top are relative to the container (the form, a Frame or an SSTab).
 The request shows the form as text and as a layout map of characters; when the server can see pictures it also has a picture: a schematic of the client area, twip rulers every 600 along the top and left, each control's name small at its corner.
 Answer with ONLY one JSON object, no prose and no code fences, in this format:
