@@ -200,7 +200,11 @@ test('Thorough in form mode shows the model a picture of its proposal in the rev
     const last = review[review.length - 1].content as { type: string; text?: string }[];
     expect(Array.isArray(last)).toBe(true);
     expect(last.some(x => x.type === 'image_url')).toBe(true);
-    expect(last.map(x => x.text ?? '').join('')).toContain('check the layout too');
+    const said = last.map(x => x.text ?? '').join('');
+    // the layout checks passed before any review: it is told so, and only asked whether it looks as asked
+    expect(said).toContain('VibeBasic has already checked the layout');
+    expect(said).not.toContain('- nothing overlaps or is cut off');
+    expect(said).toContain('check that it looks as asked');
     click('Cancel');
     await p;
   } finally { formPictures.render = render; }

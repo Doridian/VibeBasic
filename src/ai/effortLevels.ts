@@ -70,5 +70,13 @@ export const REVIEW_REQUEST = [
   'Otherwise answer with the complete corrected result, in exactly the same format as your last answer.',
 ].join('\n');
 
+/** The review's layout line, and what replaces it when VibeBasic's layout checks passed (form mode: the review runs only then). */
+export const REVIEW_LAYOUT_LINE = '- nothing overlaps or is cut off, and the tab order is sensible.';
+/**
+ * Live 2026-12-05: without the picture, a form review worked out every control's position from the ops by hand, 63k tokens
+ * of thinking, for what the layout checks had already found right.
+ */
+export const REVIEW_LAYOUT_CHECKED = '- the tab order is sensible. VibeBasic has already checked the layout: nothing overlaps or is cut off, so do not work out positions or sizes again.';
+
 /** Whether a review reply says the answer is fine ("OK", maybe bold or with a full stop). */
 export const isReviewOk = (text: string): boolean => /^\s*(?:\*\*)?\s*OK\s*(?:\*\*)?\s*[.!]?\s*$/i.test(text);

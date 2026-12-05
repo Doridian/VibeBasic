@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // An answer that repeats itself: stopped at once, logged as "loop", tried once more with a nudge and a mild presence penalty.
 import { afterEach, expect, test, vi } from 'vitest';
-import { AI_STUCK, LOOP_NUDGE, LOOP_PENALTY, LOOP_RETRY_LABEL, askAi, formPictures } from '../../src/ai/askDialog';
+import { AI_STUCK, LEARNED_KEY, LOOP_NUDGE, LOOP_PENALTY, LOOP_RETRY_LABEL, askAi, formPictures, resetLearned } from '../../src/ai/askDialog';
 import { aiLogEntries, clearAiLog } from '../../src/ai/aiLog';
 import type { AiChatOptions } from '../../src/ai/sse';
 import type { ChatMessage } from '../../src/ai/types';
@@ -161,4 +161,43 @@ test('after a loop with the picture and the structured output, later requests to
   await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
   btn('Cancel')!.click();
   await c.p;
+});
+
+test('a loop-prone model is remembered between sessions: the first request of the next start goes without both', async () => {
+  vi.spyOn(formPictures, 'render').mockResolvedValue('data:image/png;base64,AAAA');
+  resetLearned();
+  const store = new Map<string, unknown>();
+  const withStore = (model: string) => {
+    const f = fakeBackend({ model, serverKind: 'vllm', formPicture: 'auto', vision: true });
+    const load = f.b.loadSettings.bind(f.b);
+    Object.assign(f.b, {
+      loadSettings: async (key: string) => (key === LEARNED_KEY ? store.get(key) ?? null : load(key)),
+      saveSettings: async (key: string, v: unknown) => { store.set(key, v); },
+    });
+    return f;
+  };
+  const first = withStore('persist-model');
+  const a = await start(first.b);
+  await vi.waitFor(() => expect(first.calls).toHaveLength(1));
+  expect(hasPicture(first.calls[0].msgs)).toBe(true);
+  loop(first.calls[0]);
+  await vi.waitFor(() => expect(first.calls).toHaveLength(2));
+  first.calls[1].resolve(OPS);
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  btn('Cancel')!.click();
+  await a.p;
+  await vi.waitFor(() => expect(store.get(LEARNED_KEY)).toEqual({ loopProne: ['http://x/v1|persist-model'] }));
+
+  // a new start: what was learnt in this session is gone, what was saved is read
+  resetLearned();
+  const next = withStore('persist-model');
+  const b = await start(next.b);
+  await vi.waitFor(() => expect(next.calls).toHaveLength(1));
+  expect(hasPicture(next.calls[0].msgs)).toBe(false);
+  expect(next.calls[0].opts.structuredOutputs).toBeUndefined();
+  next.calls[0].resolve(OPS);
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  btn('Cancel')!.click();
+  await b.p;
+  resetLearned();
 });

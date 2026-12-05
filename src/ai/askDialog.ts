@@ -30,7 +30,7 @@ import { type ChatMessage, type ContentPart, contentChars, contentText } from '.
 import { autoFixEventNames, isSyntaxProblem, validateCode } from './validate';
 import { showRequestDialog, requestInstructions, type AskRequest } from './requestDialog';
 import { stripThinking } from './clean';
-import { effortProfile, isReviewOk, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
+import { effortProfile, isReviewOk, REVIEW_LAYOUT_CHECKED, REVIEW_LAYOUT_LINE, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
 import { buildPlanRequest, parsePlan, withPlan, type WizardPlan } from './wizardPlan';
 import { pingOnce, statsPanel, StreamStats, type WaitInfo } from './waitStats';
 import { answerProgress, workKind, type AnswerProgress } from './progress';
@@ -544,6 +544,26 @@ const noPenalties = new Set<string>();
  * qwen4-35b-a3b: the first form request looped on its first op 3 times in 3, the retry without them did not).
  */
 const loopProne = new Set<string>();
+/**
+ * loopProne is kept between sessions (settings key LEARNED_KEY): otherwise the first form request of every start looped
+ * again, about 70 seconds lost each time (live 2026-12-05, three starts in three).
+ */
+export const LEARNED_KEY = 'ai-learned';
+const MAX_LEARNED = 20;
+let learnedLoad: Promise<void> | null = null;
+const loadLearned = (backend: Backend): Promise<void> => (learnedLoad ??= (async () => {
+  try {
+    const v = await backend.loadSettings<{ loopProne?: unknown }>(LEARNED_KEY);
+    if (Array.isArray(v?.loopProne)) for (const s of v.loopProne) if (typeof s === 'string') loopProne.add(s);
+  } catch { /* nothing learnt yet */ }
+})());
+const rememberLoopProne = (backend: Backend, server: string): void => {
+  if (loopProne.has(server)) return;
+  loopProne.add(server);
+  void Promise.resolve().then(() => backend.saveSettings(LEARNED_KEY, { loopProne: [...loopProne].slice(-MAX_LEARNED) })).catch(() => {});
+};
+/** Tests: forget what was learnt, and read it again on the next request. */
+export const resetLearned = (): void => { loopProne.clear(); learnedLoad = null; };
 const rejectsPenalties = (message: string): boolean => /\b(400|422)\b/.test(message) && /presence_penalty|penalt/i.test(message);
 
 /** Whether a request is a question (questionMode): its reply is shown as text; 'unless-code': unless it has usable code. */
@@ -585,6 +605,8 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
   waitLabel?: string;
   /** A picture for the review round (form mode: the proposed form), or null. */
   reviewPicture?: (a: A) => Promise<string | null>;
+  /** The review runs only on answers VibeBasic's layout checks passed (form mode): it is told so, and not to work the layout out again. */
+  layoutChecked?: boolean;
   /**
    * Check-and-fix rounds and review corrections that answer with only the changes (form mode): `ask` is appended to the
    * complaint and replaces the review's last line, and `analyse` reads the reply as changes to the answer it fixes.
@@ -609,6 +631,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   const effort = settings.thinking === 'server' ? undefined : settings.thinking;
   const profile = effortProfile(settings.effort);
   const budget = conversationBudget(settings.contextTokens, settings.maxTokens);
+  await loadLearned(backend);
   /** The whole answer so far, for a compacted conversation: joined and written out after changes-only rounds, else the latest answer. */
   const wholeOf = (a: A | null, convo: ChatMessage[]): string =>
     (a && co.changesOnly ? co.changesOnly.whole(a) : contentText([...convo].reverse().find(m => m.role === 'assistant')?.content ?? ''));
@@ -805,7 +828,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
         // A loop: once more with a nudge and mild penalties, without picture and structured output; a second loop gives up.
         if (o.signal?.aborted || !isLoop(e)) throw e;
         const structured = co.structured !== undefined && !free && !afterLoop && !loopProne.has(server) && !noStructuredOutput.has(server);
-        if (structured || hasPictures(preparedRequest?.messages ?? [])) loopProne.add(server);
+        if (structured || hasPictures(preparedRequest?.messages ?? [])) rememberLoopProne(backend, server);
         log.separator(LOOP_SEPARATOR);
         ui.setLabel(LOOP_RETRY_LABEL);
         current = [...all, { role: 'user', content: LOOP_NUDGE }];
@@ -916,11 +939,13 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     if (got.result && !got.result.problems.length && !co.auto) {
       let reviewed = false, corrected = 0;
       for (let r = 1; r <= profile.reviewRounds; r++) {
-        const request = co.changesOnly ? [...REVIEW_REQUEST.split('\n').slice(0, -1), `Otherwise answer with the corrections. ${co.changesOnly.ask}`].join('\n') : REVIEW_REQUEST;
+        const review = co.layoutChecked ? REVIEW_REQUEST.replace(REVIEW_LAYOUT_LINE, REVIEW_LAYOUT_CHECKED) : REVIEW_REQUEST;
+        const request = co.changesOnly ? [...review.split('\n').slice(0, -1), `Otherwise answer with the corrections. ${co.changesOnly.ask}`].join('\n') : review;
         const text = compactRounds(convo, { role: 'user', content: request }, wholeOf(got.result, convo), budget);
         // form mode at Thorough and Maximum: the model sees the form it proposed
         const picture = profile.pictureReview && co.reviewPicture && got.result && picturesOn(settings) ? await co.reviewPicture(got.result) : null;
-        const asked = picture ? withPicture(text, picture, '\nThis is how your proposal looks; check the layout too: nothing overlaps or is cut off, and it looks as asked.') : text;
+        const asked = picture ? withPicture(text, picture, co.layoutChecked ? '\nThis is how your proposal looks; check that it looks as asked.'
+          : '\nThis is how your proposal looks; check the layout too: nothing overlaps or is cut off, and it looks as asked.') : text;
         log.separator();
         const label = profile.reviewRounds > 1 ? `Reviewing the answer (round ${r} of ${profile.reviewRounds})...` : 'Reviewing the answer...';
         const look = await waitForReply(doc, settings.model, send(asked, true, 'review', true), log, label, null, waitInfo);
@@ -1135,7 +1160,7 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
     }, { mode: 'form', structured: { responseFormat: FORM_RESPONSE_FORMAT, structuredOutputs: FORM_STRUCTURED_OUTPUTS },
       complaintPicture: !s.request || s.request.formPicture ? a => (a.layout && a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
       reviewPicture: !s.request || s.request.formPicture ? a => (a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
-      changesOnly: { ask: FORM_CHANGES_ONLY, analyse: analyseChanges, whole: a => formOpsText(a.parsed) } });
+      changesOnly: { ask: FORM_CHANGES_ONLY, analyse: analyseChanges, whole: a => formOpsText(a.parsed) }, layoutChecked: true });
 }
 
 /** CommandButtons the ops add whose Click procedure is missing, and buttons and menu items whose Click procedure has no
