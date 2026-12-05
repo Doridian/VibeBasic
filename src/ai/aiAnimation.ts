@@ -128,6 +128,141 @@ function screenArt(work: AiWork | null, step: number, tick: number, thinking: bo
   return out;
 }
 
+/** The Start button's face and label, raised or held down. */
+function startFace(down: boolean): string {
+  const d = down ? 1 : 0;
+  const face = down ? rect(2, 3, 36, 10, '#fff') + rect(2, 3, 35, 9, '#000') + rect(3, 4, 34, 8, '#808080') + rect(4, 5, 33, 7, '#c0c0c0') : raised(2, 3, 36, 10);
+  return face + rect(5 + d, 5 + d, 2, 2, '#ff0000') + rect(8 + d, 5 + d, 2, 2, '#008000') + rect(5 + d, 8 + d, 2, 2, '#0000ff') + rect(8 + d, 8 + d, 2, 2, '#ffff00')
+    + `<text x="${13 + d}" y="${11 + d}" ${FONT} font-weight="bold" fill="#000">Start</text>`;
+}
+
+/** An entry of the Start menu: one with `sub` opens a submenu (an empty one says so), `sep` draws a line above it. */
+interface MenuItem { label: string; sub?: MenuItem[]; sep?: boolean; off?: boolean }
+const leaves = (...labels: string[]): MenuItem[] => labels.map(label => ({ label }));
+const EMPTY_MENU: MenuItem[] = [{ label: '(Empty)', off: true }];
+const START_MENU: MenuItem[] = [
+  { label: 'Programs', sub: [
+    { label: 'Accessories', sub: [{ label: 'Games', sub: leaves('FreeCell', 'Hearts', 'Minesweeper', 'Solitaire') }, ...leaves('Calculator', 'Notepad', 'Paint')] },
+    { label: 'StartUp', sub: [] },
+    ...leaves('Internet Explorer', 'MS-DOS Prompt', 'VibeBasic', 'Windows Explorer'),
+  ] },
+  { label: 'Favorites', sub: [{ label: 'Channels', sub: [] }, { label: 'Links', sub: [] }, ...leaves('My Documents')] },
+  { label: 'Documents', sub: leaves('My Documents', 'Form1.frm', 'Project1.vbp', 'Readme.txt') },
+  { label: 'Settings', sub: leaves('Control Panel', 'Printers', 'Taskbar & Start Menu...', 'Folder Options...') },
+  { label: 'Find', sub: leaves('Files or Folders...', 'Computer...', 'On the Internet...', 'People...') },
+  ...leaves('Help', 'Run...'),
+  { label: 'Shut Down...', sep: true },
+];
+const ROW = 9, SEP = 3, BANNER = 10;
+
+const INK: Record<string, string> = {
+  k: '#000', w: '#fff', g: '#808080', s: '#c0c0c0', r: '#ff0000', m: '#800000', y: '#ffff00', o: '#808000',
+  b: '#000080', B: '#0000ff', n: '#008000', G: '#00ff00', c: '#00ffff', t: '#008080',
+};
+/** Pixel art from rows of ink letters ('.' leaves a pixel open), one rect per run of a colour. */
+function pixels(x: number, y: number, art: string): string {
+  let out = '';
+  art.split(' ').forEach((row, r) => {
+    for (let c = 0; c < row.length;) {
+      let end = c + 1;
+      while (end < row.length && row[end] === row[c]) end++;
+      if (row[c] !== '.') out += rect(x + c, y + r, end - c, 1, INK[row[c]]);
+      c = end;
+    }
+  });
+  return out;
+}
+const GROUP_ICON = '.kkk.... kyyykkk. kyyyyyyk kykkkkkk kykbbbbk kykwwwwk kkkwwwwk ..kkkkkk';
+const DOCS_ICON = '..kkkk.. .kkwwkk. kykwwkkk kykkkkyk kyyyyyyk kyyyyyyk kkkkkkkk';
+/** The 8 x 8 icons of the Start menu, by label; an entry without one gets a plain folder or window. */
+const MENU_ICONS: Record<string, string> = {
+  'Programs': GROUP_ICON, 'Accessories': GROUP_ICON, 'Games': GROUP_ICON, 'StartUp': GROUP_ICON,
+  'Favorites': '.kkk.... kyyykkk. kyyyByyk kyBBBBBk kyyBBByk kyByyByk kkkkkkkk',
+  'Documents': DOCS_ICON, 'My Documents': DOCS_ICON,
+  'Settings': '..k.k... .kkgkk.. kkgggkk. .kgwgk.. kkgggkk. .kkgkk.. ..k.k...',
+  'Find': '.kkk.... kcwck... kwcck... kccck... .kkkk... ....kk.. .....kk. ......kk',
+  'Help': 'kkkkkkk. kmyyyyyk kmybbyyk kmyyybyk kmyybyyk kmyyyyyk kmyybyyk kkkkkkk.',
+  'Run...': 'kkkkkkkk kbbbbbbk kssssssk kswwwwsk kswwwwsk kssssssk kkkkkkkk',
+  'Shut Down...': 'kkkkkkkk kssssssk ksttttsk kstyytsk ksttttsk kssssssk kkkkkkkk .kkkkkk.',
+  'Internet Explorer': '..BBBB.. .BB..BB. BB....BB BBBBBBBB BB...... .BB..BB. ..BBBB..',
+  'MS-DOS Prompt': 'kkkkkkkk kbbbbbwk kkkkkkkk kwkkkkkk kkwkkkkk kwkkwwkk kkkkkkkk',
+  'VibeBasic': 'kkkkkkkk kbbbbbbk kssssssk krrssBBk krrssBBk kssyyssk kssyyssk kkkkkkkk',
+  'Windows Explorer': '.kkk.... kyyykkk. kyyyyyyk kyykkkyk kykcckyk kykcckkk kkkkkkk. ......kk',
+  'Calculator': 'kkkkkkk. kwwwwwk. ksssssk. kskskrk. ksssssk. kskskrk. kkkkkkk.',
+  'Notepad': '.k.k.k.. kkkkkkk. kwwwwwk. kwbbbwk. kwwwwwk. kwbbbwk. kwwwwwk. kkkkkkk.',
+  'Paint': '......kk .....kyk ....kyk. ...ksk.. ..krk... .krrk... .krk.... .kk.....',
+  'FreeCell': 'kkkkkkkk kwwwwwwk kwwrrwwk kwrrrrwk kwrrrrwk kwwrrwwk kwwwwwwk kkkkkkkk',
+  'Hearts': '........ .rr..rr. rwrrrrrr rrrrrrrr .rrrrrr. ..rrrr.. ...rr...',
+  'Minesweeper': 'k..k..k. .kkkkk.. .kwkkk.. kkkkkkk. .kkkkk.. .kkkkk.. k..k..k.',
+  'Solitaire': 'kkkkkkkk kwwwwwwk kwwkkwwk kwkkkkwk kwkkkkwk kwwkkwwk kwkkkkwk kkkkkkkk',
+  'Form1.frm': 'kkkkkkkk kbbbbbbk kssssssk kswwwssk kssssssk ksssggsk kkkkkkkk',
+  'Project1.vbp': 'kkkkkk.. kwwwwkk. kwrrwwk. kwrrwwk. kwwBBwk. kwwBBwk. kwwwwwk. kkkkkkk.',
+  'Readme.txt': 'kkkkk... kwwwkk.. kwwwwk.. kwkkwk.. kwwwwk.. kwkkwk.. kwwwwk.. kkkkkk..',
+  'Control Panel': 'kkkkkkkk kbbbbbbk kssssssk ksrsssBk ksrsnsBk ksssnssk kkkkkkkk',
+  'Printers': '..kkkk.. ..kwwk.. .kkwwkk. kssssssk ksssssGk kkkkkkkk .kwwwwk. .kkkkkk.',
+  'Taskbar & Start Menu...': 'kkkkkkkk kttttttk kttttttk kttttttk kssssssk krsggssk kkkkkkkk',
+  'Folder Options...': '.kkk.... kyyykkk. kyyyyyrk kyyyyrrk kryyrryk kyrrryyk kkkrkkkk',
+  'Files or Folders...': 'kkkkk... kwwwkk.. kwwkkkk. kwkcckk. kwkcck.. kwwkkkk. kkkk.kkk ......kk',
+  'Computer...': '.kkkkkk. .kcccck. .kcccck. .kkkkkk. ..kkkk.. kkkkkkkk kssssGsk kkkkkkkk',
+  'On the Internet...': '..kkkk.. .kBnnBk. kBnnBBBk kBBnBBnk kBBBBnnk .kBBnnk. ..kkkk..',
+  'People...': '..kkkk.. ..kyyk.. ..kyyk.. ...kk... .kBBBBk. kBBBBBBk kBBBBBBk kkkkkkkk',
+};
+
+interface MenuPanel { x: number; y: number; w: number; h: number; items: MenuItem[]; prefix: number[]; hi: number }
+const rowTop = (p: MenuPanel, i: number): number => p.y + 2 + i * ROW + p.items.slice(0, i + 1).filter(it => it.sep).length * SEP;
+/** The open menus for `path` (the highlighted entry at each level): each submenu cascades to the right of its entry, or to
+ *  the left when the scene has no room there, and is kept above the taskbar. */
+function menuPanels(path: number[], ground: number): MenuPanel[] {
+  const panels: MenuPanel[] = [];
+  let items = START_MENU;
+  for (let level = 0; ; level++) {
+    const w = (level ? 0 : BANNER) + 26 + Math.ceil(Math.max(...items.map(it => it.label.length)) * 4.3);
+    const h = 4 + items.length * ROW + items.filter(it => it.sep).length * SEP;
+    const up = panels[level - 1];
+    let x = 2, y = ground - h;
+    if (up) {
+      x = up.x + up.w - 3;
+      if (x + w > W) x = Math.max(0, up.x - w + 3);
+      y = Math.max(1, Math.min(ground - h, rowTop(up, up.hi) - 2));
+    }
+    panels.push({ x, y, w, h, items, prefix: path.slice(0, level), hi: path[level] ?? -1 });
+    const next = items[path[level]]?.sub;
+    if (!next) return panels;
+    items = next.length ? next : EMPTY_MENU;
+  }
+}
+
+const escapeText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+/** The Start menu as it stands open (`path` null: closed, nothing drawn), with the Start button held down under it. */
+function menuMarkup(path: number[] | null, g: Geo): string {
+  if (!path) return '';
+  let out = `<g transform="translate(0 ${g.ground})">${startFace(true)}</g>`;
+  menuPanels(path, g.ground).forEach((p, level) => {
+    const left = p.x + 2 + (level ? 0 : BANNER), width = p.x + p.w - 3 - left;
+    out += `<g data-ai-menu="">${raised(p.x, p.y, p.w, p.h)}`;
+    if (!level) {
+      out += rect(p.x + 2, p.y + 2, BANNER - 1, p.h - 5, '#000080')
+        + `<text transform="translate(${p.x + 9} ${p.y + p.h - 6}) rotate(-90)" ${FONT} font-weight="bold" fill="#fff">VibeBasic<tspan font-weight="normal" fill="#c0c0c0">98</tspan></text>`;
+    }
+    p.items.forEach((it, i) => {
+      const y = rowTop(p, i), lit = i === p.hi && !it.off;
+      const ink = it.off ? '#808080' : lit ? '#fff' : '#000';
+      if (it.sep) out += rect(left + 1, y - 2, width - 2, 1, '#808080') + rect(left + 1, y - 1, width - 2, 1, '#fff');
+      if (lit) out += rect(left, y, width, ROW, '#000080');
+      // its own icon, or a folder for a submenu and a small window for a program
+      if (MENU_ICONS[it.label]) out += pixels(left + 2, y + (MENU_ICONS[it.label].length < 70 ? 1 : 0), MENU_ICONS[it.label]);
+      else if (it.sub) out += rect(left + 2, y + 1, 4, 2, '#000') + rect(left + 3, y + 2, 2, 1, '#ffff00') + rect(left + 2, y + 2, 8, 6, '#000') + rect(left + 3, y + 3, 6, 4, '#ffff00');
+      else if (!it.off) out += rect(left + 2, y + 1, 8, 7, '#000') + rect(left + 3, y + 2, 6, 5, '#fff') + rect(left + 3, y + 2, 6, 1, '#000080');
+      out += `<text x="${left + 13}" y="${y + 7}" ${FONT} fill="${ink}">${escapeText(it.label)}</text>`;
+      if (it.sub) { const ax = left + width - 6; out += rect(ax, y + 2, 1, 5, ink) + rect(ax + 1, y + 3, 1, 3, ink) + rect(ax + 2, y + 4, 1, 1, ink); }
+      out += `<rect data-ai-item="${[...p.prefix, i].join('.')}"${it.sub || it.off ? '' : ' data-ai-leaf=""'} x="${left}" y="${y}" width="${width}" height="${ROW}" fill="transparent"/>`;
+    });
+    out += '</g>';
+  });
+  return out;
+}
+
 function sceneMarkup(g: Geo): string {
   let bubbles = '', sheets = '', dots = '';
   for (let i = 0; i < 3; i++) bubbles += `<rect class="ai-bubble" width="${2 + i}" height="${2 + i}" fill="#fff" stroke="#000" stroke-width="1" opacity="0"/>`;
@@ -138,8 +273,7 @@ function sceneMarkup(g: Geo): string {
     // the idea: a light bulb
     + `<g class="ai-idea" opacity="0">${rect(16, 2, 12, 12, '#000')}${rect(17, 3, 10, 10, '#ffff00')}${rect(19, 5, 2, 3, '#fff')}${rect(18, 14, 8, 5, '#000')}${rect(19, 14, 6, 4, '#808080')}</g>`;
   const taskbar = rect(0, 0, W, BAR, '#c0c0c0') + rect(0, 1, W, 1, '#fff')
-    + raised(2, 3, 36, 10) + rect(5, 5, 2, 2, '#ff0000') + rect(8, 5, 2, 2, '#008000') + rect(5, 8, 2, 2, '#0000ff') + rect(8, 8, 2, 2, '#ffff00')
-    + `<text x="13" y="11" ${FONT} font-weight="bold" fill="#000">Start</text>`
+    + startFace(false)
     + sunken(42, 3, 112, 10, '#dfdfdf') + `<text class="ai-task" x="46" y="11" ${FONT} font-weight="bold" fill="#000"></text>`
     + sunken(W - 36, 3, 34, 10, '#c0c0c0') + `<text class="ai-clock" x="${W - 19}" y="11" ${FONT} text-anchor="middle" fill="#000"></text>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${g.h}" viewBox="0 0 ${W} ${g.h}" shape-rendering="crispEdges" aria-hidden="true" style="position:absolute;left:${BORDER}px;top:${BORDER}px">`
@@ -149,6 +283,8 @@ function sceneMarkup(g: Geo): string {
     + bubbles + `<g class="ai-cloud" transform="translate(${g.cloudX} ${g.cloudY})" opacity="0">${cloud}</g>`
     + sheets
     + `<g transform="translate(0 ${g.ground})">${taskbar}</g>`
+    + '<g class="ai-menus" style="user-select:none"></g>'
+    + `<rect data-ai-start="" x="2" y="${g.ground + 3}" width="36" height="10" fill="transparent"/>`
     + '</svg>';
 }
 
@@ -194,16 +330,39 @@ export function createAiAnimation(doc: Document): AiAnimation {
       robot: one('.ai-robot'), head: one('.ai-head'), pupils: all('.ai-pupil'), lids: all('.ai-lid'), brows: all('.ai-brow'), mouth: one('.ai-mouth'),
       zig: one('.ai-zig'), sweat: all('.ai-sweat'), bulb: one('.ai-bulb'), waves: all('.ai-wave'), leds: all('.ai-led'), bubbles: all('.ai-bubble'),
       cloud: one('.ai-cloud'), dots: all('.ai-dot'), idea: one('.ai-idea'), sheets: all('.ai-sheet'), screen: one('.ai-screen'), power: one('.ai-power'),
-      sky: all('.ai-sky'), task: one('.ai-task'), clock: one('.ai-clock'),
+      sky: all('.ai-sky'), task: one('.ai-task'), clock: one('.ai-clock'), menus: one('.ai-menus'),
     };
   };
   let screenShown = '';
+  // The Start menu: the highlighted entry at each level while it is open, null while it is closed.
+  let menu: number[] | null = null;
+  const setMenu = (next: number[] | null): void => {
+    if (String(next) === String(menu)) return;
+    menu = next;
+    parts.menus.innerHTML = menuMarkup(menu, geo);
+  };
   const build = (h: number): void => {
     geo = geometry(h);
     el.innerHTML = sceneMarkup(geo);
     parts = find();
     screenShown = '';
+    parts.menus.innerHTML = menuMarkup(menu, geo);
   };
+  const itemPath = (t: Element): number[] | null => t.getAttribute('data-ai-item')?.split('.').map(Number) ?? null;
+  const onMouseDown = (e: MouseEvent): void => {
+    const t = e.target as Element | null;
+    if (!t || !el.contains(t) || !t.closest) setMenu(null);
+    else if (t.hasAttribute('data-ai-start')) setMenu(menu ? null : []);
+    else if (t.hasAttribute('data-ai-leaf')) setMenu(null);
+    else if (itemPath(t)) setMenu(itemPath(t));
+    else if (!t.closest('[data-ai-menu]')) setMenu(null);
+  };
+  const onMouseOver = (e: MouseEvent): void => {
+    const path = menu && itemPath(e.target as Element);
+    if (path) setMenu(path);
+  };
+  doc.addEventListener('mousedown', onMouseDown);
+  el.addEventListener('mouseover', onMouseOver);
 
   type Mood = 'waiting' | 'thinking' | 'writing' | 'stalled' | 'hurry';
   const mood = (): Mood => (!started ? 'waiting' : hurry ? 'hurry' : idle > STALL_TICKS ? 'stalled' : phase);
@@ -351,6 +510,6 @@ export function createAiAnimation(doc: Document): AiAnimation {
     },
     setWork(w) { if (w !== work) { work = w; render(); } },
     setHurry(on) { if (on !== hurry) { hurry = on; render(); } },
-    dispose() { stop(); observer?.disconnect(); mq?.removeEventListener?.('change', onMotionChange); },
+    dispose() { stop(); observer?.disconnect(); mq?.removeEventListener?.('change', onMotionChange); doc.removeEventListener('mousedown', onMouseDown); },
   };
 }

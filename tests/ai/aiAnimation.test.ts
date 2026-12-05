@@ -74,6 +74,45 @@ test('the flying files are what the answer is at: form, code, plan or text', () 
   expect(workKind(answerProgress('The Timer fires every second and'))).toBe('text');
 });
 
+test('the Start button opens a menu whose submenus cascade, and a program or a click elsewhere closes it', () => {
+  const a = createAiAnimation(document);
+  document.body.append(a.el);
+  const fire = (type: string, sel: string) => a.el.querySelector(sel)!.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+  const panels = () => a.el.querySelectorAll('[data-ai-menu]').length;
+  const labels = () => [...a.el.querySelectorAll('[data-ai-menu]:last-child text')].map(t => t.textContent);
+  expect(panels()).toBe(0);
+  fire('mouseover', '[data-ai-start]');
+  expect(panels()).toBe(0);
+  fire('mousedown', '[data-ai-start]');
+  expect(panels()).toBe(1);
+  fire('mouseover', '[data-ai-item="0"]');
+  expect(panels()).toBe(2);
+  fire('mouseover', '[data-ai-item="0.0"]');
+  fire('mousedown', '[data-ai-item="0.0.0"]');
+  expect(panels()).toBe(4);
+  expect(labels()).toContain('Minesweeper');
+  // every menu stays inside the scene
+  for (const r of a.el.querySelectorAll('[data-ai-menu] > rect:first-child')) {
+    expect(Number(r.getAttribute('x'))).toBeGreaterThanOrEqual(0);
+    expect(Number(r.getAttribute('x')) + Number(r.getAttribute('width'))).toBeLessThanOrEqual(260);
+    expect(Number(r.getAttribute('y'))).toBeGreaterThanOrEqual(0);
+  }
+  fire('mouseover', '[data-ai-item="0.1"]');
+  expect(panels()).toBe(3);
+  expect(labels()).toEqual(['(Empty)']);
+  fire('mousedown', '[data-ai-item="0.1.0"]');
+  expect(panels()).toBe(3);
+  fire('mouseover', '[data-ai-item="5"]');
+  expect(panels()).toBe(1);
+  fire('mousedown', '[data-ai-item="5"]');
+  expect(panels()).toBe(0);
+  fire('mousedown', '[data-ai-start]');
+  document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(panels()).toBe(0);
+  a.dispose();
+  a.el.remove();
+});
+
 test('prefers-reduced-motion gives a still picture without a timer', () => {
   vi.useFakeTimers();
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion'), addEventListener() {}, removeEventListener() {} }));
