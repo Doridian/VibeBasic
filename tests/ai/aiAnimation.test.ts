@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest';
 import { createAiAnimation } from '../../src/ai/aiAnimation';
+import { answerProgress, workKind } from '../../src/ai/progress';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -16,24 +17,61 @@ test('gives an element with an SVG in thinking phase, and setPhase flips the att
   a.dispose();
 });
 
-test('writing lights code lines and flies the sheets; thinking dims them; dispose stops the timer', () => {
+test('writing types on the monitor at the pace of the tokens and flies files; thinking shows the prompt; dispose stops the timer', () => {
   vi.useFakeTimers();
   const a = createAiAnimation(document);
-  const lit = () => [...a.el.querySelectorAll('.ai-codeline')].filter(l => l.getAttribute('opacity') === '1').length;
-  const sheet = () => a.el.querySelector('.ai-sheet')!.getAttribute('transform');
-  expect(lit()).toBe(0);
+  const lines = () => a.el.querySelectorAll('.ai-screen .ai-line').length;
+  const sheet = () => a.el.querySelector('.ai-sheet')!;
+  const task = () => a.el.querySelector('.ai-task')!.textContent;
+  expect(lines()).toBe(0);
+  expect(task()).toBe('Dialing up...');
   expect(vi.getTimerCount()).toBe(1);
+  a.setWork('code');
   a.setPhase('writing');
-  expect(lit()).toBe(1);
-  const before = sheet();
+  expect(lines()).toBe(1);
+  expect(task()).toBe('Writing code');
+  vi.advanceTimersByTime(90);
+  expect(sheet().getAttribute('opacity')).toBe('1');
+  expect(sheet().getAttribute('data-kind')).toBe('code');
+  const before = sheet().getAttribute('transform');
   vi.advanceTimersByTime(90 * 3);
-  expect(sheet()).not.toBe(before);
-  vi.advanceTimersByTime(90 * 5);
-  expect(lit()).toBeGreaterThan(1);
+  expect(sheet().getAttribute('transform')).not.toBe(before);
+  // no more tokens: the monitor stands still
+  expect(lines()).toBe(1);
+  for (let i = 0; i < 12; i++) { a.setPhase('writing'); vi.advanceTimersByTime(90); }
+  expect(lines()).toBeGreaterThan(1);
   a.setPhase('thinking');
-  expect(lit()).toBe(0);
+  expect(lines()).toBe(0);
+  expect(task()).toBe('Thinking...');
   a.dispose();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('the face follows what happens: stalled without tokens, hurried after Wrap up', () => {
+  vi.useFakeTimers();
+  const a = createAiAnimation(document);
+  const task = () => a.el.querySelector('.ai-task')!.textContent;
+  const zig = () => a.el.querySelector('.ai-zig')!.getAttribute('opacity');
+  a.setPhase('writing');
+  vi.advanceTimersByTime(90 * 40);
+  expect(task()).toBe('Waiting...');
+  a.setPhase('writing');
+  vi.advanceTimersByTime(90);
+  expect(task()).toBe('Writing the answer');
+  expect(zig()).toBe('0');
+  a.setHurry(true);
+  expect(task()).toBe('Wrapping up');
+  expect(zig()).toBe('1');
+  a.dispose();
+});
+
+test('the flying files are what the answer is at: form, code, plan or text', () => {
+  expect(workKind(null)).toBeNull();
+  expect(workKind(answerProgress('{"ops":[{"op":"add","type":"Timer"'))).toBe('form');
+  expect(workKind(answerProgress('{"ops":[{"op":"add"}],"code":"Private Sub A()\\nEnd'))).toBe('code');
+  expect(workKind(answerProgress('{"summary":"A calculator","controls":[{"name":"a"'))).toBe('plan');
+  expect(workKind(answerProgress('Private Sub Form_Load()\nEnd Sub\n'))).toBe('code');
+  expect(workKind(answerProgress('The Timer fires every second and'))).toBe('text');
 });
 
 test('prefers-reduced-motion gives a still picture without a timer', () => {

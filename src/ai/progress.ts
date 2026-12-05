@@ -24,6 +24,19 @@ export function answerProgress(answer: string): AnswerProgress | null {
   return { sofar: `${n(words)} ${words === 1 ? 'word' : 'words'}`, at: 'text' };
 }
 
+/** What is being written at the place the answer has come to: a form (ops), code, a plan, or plain text (for the animation). */
+export function workKind(p: AnswerProgress | null): 'form' | 'code' | 'plan' | 'text' | null {
+  if (!p) return null;
+  if (p.at === 'text') return 'text';
+  if (/^[\d,]+ lines?, [\d,]+ procedures?$/.test(p.sofar)) return 'code';
+  const root = p.at.split(' › ')[0];
+  if (root === 'ops') return 'form';
+  if (root === 'code') return 'code';
+  if (root === 'explanation' || root === 'summary') return 'text';
+  if (root === 'done' || root === 'start') return /^ops\b/.test(p.sofar) ? 'form' : 'plan';
+  return 'plan';
+}
+
 /** VB code: its lines and procedures, and the procedure being written. */
 function codeProgress(code: string): AnswerProgress {
   const lines = code.split('\n').filter(l => l.trim()).length;

@@ -33,7 +33,7 @@ import { stripThinking } from './clean';
 import { effortProfile, isReviewOk, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
 import { buildPlanRequest, parsePlan, withPlan, type WizardPlan } from './wizardPlan';
 import { pingOnce, statsPanel, StreamStats, type WaitInfo } from './waitStats';
-import { answerProgress, type AnswerProgress } from './progress';
+import { answerProgress, workKind, type AnswerProgress } from './progress';
 
 const VB_EXCLAMATION = 48;
 const TITLE = 'VibeBasic';
@@ -114,12 +114,13 @@ async function waitForReply(doc: Document, model: string, start: Start, log: Str
   // the progress line is worked out again only when more text came in
   let progress: AnswerProgress | null = null, progressAt = -1;
   const refresh = () => {
-    if (log.size !== progressAt) { progressAt = log.size; progress = answerProgress(log.answer()); }
+    if (log.size !== progressAt) { progressAt = log.size; progress = answerProgress(log.answer()); anim.setWork(workKind(progress)); }
     panel.update(stats.lines(Date.now(), info, ping, progress));
   };
   refresh();
   const labelEl = h('div', { class: 'ai-wait-label' }, label);
-  const top = h('div', { style: 'display:flex;gap:8px;align-items:flex-start;margin-bottom:8px' }, panel.el, anim.el);
+  // the animation is as tall as the numbers beside it
+  const top = h('div', { style: 'display:flex;gap:8px;align-items:stretch;margin-bottom:8px' }, panel.el, anim.el);
   // the box takes the room the dialog gets when it is made bigger (it keeps its place and size for the next request)
   const content = h('div', { style: 'min-width:520px;display:flex;flex-direction:column' }, top, labelEl, bar, box);
   log.attach(box);
@@ -144,7 +145,7 @@ async function waitForReply(doc: Document, model: string, start: Start, log: Str
   const answered = request.then<Waited, Waited>(text => ({ kind: 'reply', text, metrics: formatMetrics(usage, Date.now() - t0) }), e => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
   // Wrap up: the request in flight stops and a short, complete answer is asked for, in this same dialog (once per dialog).
   // Cancel stays the focused button, so Enter cancels as before and never wraps up by accident.
-  const wrapButton = { label: 'Wrap up', value: 'wrapup', action: (b: HTMLButtonElement) => { b.disabled = true; (b.nextElementSibling as HTMLElement | null)?.focus(); wrapUp.abort(); } };
+  const wrapButton = { label: 'Wrap up', value: 'wrapup', action: (b: HTMLButtonElement) => { b.disabled = true; (b.nextElementSibling as HTMLElement | null)?.focus(); anim.setHurry(true); wrapUp.abort(); } };
   const cancelled = showDialog98(doc, { title: TITLE, content, buttons: [wrapButton, { label: 'Cancel', value: 'cancel', cancel: true, default: true }], resizable: true, placeKey: 'ai-wait' })
     .then<Waited>(() => ({ kind: 'cancel' }));
   hold?.close();   // this dialog is up now: the one that covered the time before it goes
