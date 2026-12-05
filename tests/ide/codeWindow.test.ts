@@ -391,3 +391,15 @@ test('moving across unchanged lines reuses the source identifiers until the sour
     expect(cw.getSource().split('\n')[1]).toBe('OutputBox.Text = ""');
   } finally { collect.mockRestore(); }
 });
+
+test('Ctrl+G is left to View > Immediate Window (no Find Next); F3 still finds the next match', () => {
+  set('x = 1\nx = 2', 0);
+  const key = (init: KeyboardEventInit) => {
+    const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    view.contentDOM.dispatchEvent(ev);
+    return ev;
+  };
+  expect(key({ key: 'g', keyCode: 71, ctrlKey: true }).defaultPrevented).toBe(false);
+  expect(key({ key: 'G', keyCode: 71, ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+  expect(key({ key: 'F3', keyCode: 114 }).defaultPrevented).toBe(true);
+});
