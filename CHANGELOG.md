@@ -9,6 +9,11 @@ All notable changes to VibeBasic. Format follows Keep a Changelog.
 - The output budgets follow the model's real limit. Each Ask AI reads the context size from the server (vLLM `max_model_len`, or `context_length`), so a model started with 524,000 tokens offers every preset below that and Max at 524,000; the prompt is taken off what the answer may use. A new limit (the server restarted with another one) is saved at once, without Test Connection.
 - Thinking levels **None** and **Minimal**, also in Tools > Options > AI.
 
+### Fixed
+- At a display scale of 125 % or 150 % the pixel font (MS Sans Serif) had uneven, blurry strokes. At such scales VibeBasic now uses smooth Tahoma in its place, in the IDE and in the running program's forms. At 100 % and 200 % the crisp pixel font stays.
+- The first start after an install could leave the splash screen on top of the IDE for up to 20 seconds. The splash now never shows once the IDE is up, and the IDE window opens centered on the screen.
+- A long AI Suggestion preview no longer runs off the bottom of the window. The list of changes and the warnings scroll in their own boxes, and the preview is never taller than the window.
+
 ## [0.16.0] - 2026-12-02
 
 **IntelliSense**, as in VB6 and written for people learning to program: lists of members, constants and types, Parameter Info and Quick Info, each with a one-line explanation. Plus the VB6 constants VibeBasic lacked, a VB Enterprise Edition Controls project type, Select All in Project > Components, and text in bigger fonts that is no longer cut off.
