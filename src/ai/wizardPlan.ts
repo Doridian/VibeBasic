@@ -33,7 +33,7 @@ Rules:
 - Plan only controls on the startup form Form1. Include the Labels that show results.
 - A game or an animation (also "the VibeBasic game engine") gets one GameView, type "GameView", named Game1: VibeBasic's 2D game control, with sprites in pixels and a Tick event. Never a PictureBox, Timer or Shapes for the game itself.
 - "behaviour": one line per event procedure that does work, saying exactly what it computes or changes and how the result is formatted.
-- "tests": 3 to ${MAX_PLAN_TESTS} cases a user would try, starting from a freshly started program. Include at least one with empty or wrong input.
+- "tests": 3 to ${MAX_PLAN_TESTS} cases a user would try. Each starts from a freshly started program with no files saved yet (the program finds none it saved before). Include at least one with empty or wrong input.
   - "set" puts text into a TextBox or ComboBox, "1" or "0" into a CheckBox, any value selects an OptionButton. "click" clicks a CommandButton, CheckBox or OptionButton.
   - "expect" { "control", "shows" }: the Caption of a Label or the Text of a TextBox must contain "shows" (a number matches when it is the same number; write it as the program formats it).
     For a ListBox, one of its items must contain it.

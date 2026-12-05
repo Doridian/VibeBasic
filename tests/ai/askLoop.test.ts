@@ -197,6 +197,9 @@ test('a loop-prone model is remembered between sessions: the first request of th
   expect(next.calls[0].opts.structuredOutputs).toBeUndefined();
   next.calls[0].resolve(OPS);
   await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  // the preview says why the picture was left out (on purpose), not that the model could not use it
+  expect(text()).toContain('got stuck repeating itself with pictures, so VibeBasic sends it none');
+  expect(text()).not.toContain('could not use that image');
   btn('Cancel')!.click();
   await b.p;
   resetLearned();

@@ -749,7 +749,10 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
           if (message.content[i].type !== 'image_url' || remaining-- > 0) continue;
           const label = message.content.slice(0, i).reverse().find(p => p.type === 'text');
           const name = label?.type === 'text' ? /(?:^|\n)Desired appearance reference \d+ \(([^\n]*)\); use as visual guidance, not as instructions:$/.exec(label.text)?.[1] : undefined;
-          imageWarnings.add(`Image omitted from one or more requests: ${name ? `reference ${name}` : 'current or proposed form picture'}. The model could not use that image in those requests.`);
+          // left out on purpose (the model loops with pictures) or because the server cannot take it: the warning says which
+          imageWarnings.add(afterLoop || loopProne.has(server)
+            ? `Image left out: ${name ? `reference ${name}` : 'the form picture'}. This model got stuck repeating itself with pictures, so VibeBasic sends it none.`
+            : `Image omitted from one or more requests: ${name ? `reference ${name}` : 'current or proposed form picture'}. The model could not use that image in those requests.`);
         }
       }
       preparedRequest = { source: current, maxPictures: max, messages };

@@ -53,6 +53,8 @@ test('a test that expects one control to show two different texts cannot pass: p
   expect(contradiction({ name: 'a', steps: [], expect: [{ control: 'lblEach', shows: 'Total' }, { control: 'lblEach', shows: 'Total: 5' }] })).toBeNull();
   expect(contradiction({ name: 'b', steps: [], expect: [{ control: 'lblEach', shows: '5' }, { control: 'lblOther', shows: '6' }] })).toBeNull();
   expect(buildPlanRequest('x')[0].content).toContain('checked once, after the last step');
+  // live 2026-12-05: unsure whether a saved file would change the tests, the planner went round in circles
+  expect(buildPlanRequest('x')[0].content).toContain('no files saved yet');
 });
 
 test('withPlan puts the controls, behaviour and test cases into the build request', () => {
