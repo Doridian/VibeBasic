@@ -131,16 +131,77 @@ test('A review that corrects the answer is taken; one that brings problems is no
 test('The AI Wizard passes its Effort: form mode reviews without the structured output', async () => {
   const s = ide('designer');
   const reply = JSON.stringify({ ops: [{ op: 'form', props: { Caption: 'Tips' } }] });
-  const b = fakeBackend([reply, 'OK']);
+  const b = fakeBackend([reply, reply, reply, 'OK']);
   const p = askAi(s, b, { codeWindowFor: () => null }, document, { prompt: async () => 'A tip calculator', effort: () => 'max' });
   await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
-  expect(b.aiChat).toHaveBeenCalledTimes(2);
+  expect(b.aiChat).toHaveBeenCalledTimes(4);   // three answers at once (Maximum), then the review
   expect(b.aiChat.mock.calls[0][4]).toBe('xhigh');
   expect(b.aiChat.mock.calls[0][5].maxTokens).toBeGreaterThanOrEqual(262144);
-  const review = b.aiChat.mock.calls[1][5];
+  const review = b.aiChat.mock.calls[3][5];
   expect(review.responseFormat).toBeUndefined();
   expect(review.structuredOutputs).toBeUndefined();
   click('Cancel');
   await p;
   expect(defaultChoices().effort).toBe('normal');
+});
+
+test('Maximum writes three answers at once and goes on with the one the checks like best', async () => {
+  const w = codeWin('Private Sub Command1_Click()\nEnd Sub');
+  const byCall = [candidate('Two', 'MissingOne', 'MissingTwo'), candidate('Clean'), 'I am not sure what you mean.', 'OK'];
+  let i = 0;
+  const b = fakeBackend([]);
+  b.aiChat.mockImplementation(async () => byCall[i++] ?? 'OK');
+  const p = askAi(ide('code'), b, { codeWindowFor: () => w as any });
+  await enterPrompt('update the click handler', 'max');
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  expect(b.aiChat).toHaveBeenCalledTimes(4);   // three at once, then the review of the clean one
+  expect(lastUser(b, 3)).toBe(REVIEW_REQUEST);
+  expect(document.querySelector('.ai-after')?.textContent).toContain('MsgBox "Clean"');
+  expect(text()).toContain('The best of 3 answers written at once was taken');
+  click('Cancel');
+  await p;
+});
+
+test('Maximum goes on with the answers that came when one of the three fails', async () => {
+  const w = codeWin('Private Sub Command1_Click()\nEnd Sub');
+  let i = 0;
+  const b = fakeBackend([]);
+  b.aiChat.mockImplementation(async () => {
+    const n = i++;
+    if (n === 1) throw new Error('The AI server answered 400 Bad Request: nope');
+    return n < 3 ? candidate(`Answer${n}`) : 'OK';
+  });
+  const p = askAi(ide('code'), b, { codeWindowFor: () => w as any });
+  await enterPrompt('update the click handler', 'max');
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  expect(text()).toContain('The best of 2 answers written at once was taken');
+  expect(text()).toContain('1 of 3 failed');
+  click('Cancel');
+  await p;
+});
+
+test('Thorough in form mode shows the model a picture of its proposal in the review', async () => {
+  const { formPictures } = await import('../../src/ai/askDialog');
+  const render = formPictures.render;
+  formPictures.render = async () => 'data:image/png;base64,AAAA';
+  try {
+    const s = ide('designer');
+    const reply = JSON.stringify({ ops: [{ op: 'form', props: { Caption: 'Tips' } }] });
+    let i = 0;
+    const b = {
+      loadSettings: async () => ({ baseUrl: 'http://x/v1', model: 'm', apiKey: '', thinking: 'medium', vision: true }),
+      saveSettings: async () => {}, aiListModels: async () => [],
+      aiChat: vi.fn(async () => [reply, 'OK'][Math.min(i++, 1)]),
+    } as unknown as Backend & { aiChat: ReturnType<typeof vi.fn> };
+    const p = askAi(s, b, { codeWindowFor: () => null }, document, { prompt: async () => 'A tip calculator', effort: () => 'thorough' });
+    await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+    expect(b.aiChat).toHaveBeenCalledTimes(2);
+    const review = b.aiChat.mock.calls[1][3] as { content: unknown }[];
+    const last = review[review.length - 1].content as { type: string; text?: string }[];
+    expect(Array.isArray(last)).toBe(true);
+    expect(last.some(x => x.type === 'image_url')).toBe(true);
+    expect(last.map(x => x.text ?? '').join('')).toContain('check the layout too');
+    click('Cancel');
+    await p;
+  } finally { formPictures.render = render; }
 });

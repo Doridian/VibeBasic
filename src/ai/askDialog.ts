@@ -461,7 +461,9 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
   auto?: { outcome?: 'applied' | 'cancel' | 'error' | 'not understood'; message?: string;
     /** The reply that was not applied (not understood, or words instead of code). */ reply?: string };
   /** The waiting dialog's label for the first round instead of "Waiting for <model>..." (the run and fix names the error). */
-  waitLabel?: string }
+  waitLabel?: string;
+  /** A picture for the review round (form mode: the proposed form), or null. */
+  reviewPicture?: (a: A) => Promise<string | null> }
 
 /**
  * The shared flow: send `first`, check the answer (check-and-fix and review rounds as the Effort says), show the preview, and on Change... send the conversation
@@ -649,8 +651,34 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     }
   };
 
+  /**
+   * Best of N (Effort Maximum): the same request `n` times at once (a batching server such as vLLM takes little longer than for
+   * one). The answer the checks like best goes on: understood before not, then fewer syntax problems, then fewer problems; a
+   * tie keeps the earlier one. Only the first streams into the waiting dialog. `told` gets the note for the preview.
+   */
+  const sendBest = (all: ChatMessage[], mode: AiLogMode, n: number, told: (note: string) => void): Start => async (o, ui) => {
+    const quiet = { ...o, onDelta: () => {}, onUsage: () => {} };
+    const settled = await Promise.allSettled(Array.from({ length: n }, (_, i) =>
+      send(all, false, mode)(i === 0 ? o : quiet, i === 0 ? ui : { setLabel: () => {} })));
+    if (o.signal?.aborted) throw new Error('cancelled');
+    const texts = settled.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []));
+    if (!texts.length) throw (settled[0] as PromiseRejectedResult).reason;
+    const judged = texts.map(text => ({ text, u: analyse(text) }));
+    const better = (a: Understood<A>, b: Understood<A>) =>
+      !!a.result && (!b.result || hasFewerProblems(a.result.problems, b.result.problems));
+    const best = judged.reduce((b, x) => (better(x.u, b.u) ? x : b));
+    const count = (u: Understood<A>) => (u.result ? String(u.result.problems.length) : 'not understood');
+    told(`The best of ${texts.length} answers written at once was taken (problems found: ${judged.map(x => count(x.u)).join(', ')}).`
+      + (texts.length < n ? ` ${n - texts.length} of ${n} failed.` : ''));
+    return best.text;
+  };
+
   const round = async (messages: ChatMessage[], later: boolean, mode: AiLogMode, question: Question = false): Promise<Round<A>> => {
-    const res = await waitForReply(doc, settings.model, send(messages, later, mode), log, later ? undefined : co.waitLabel, s.hold);
+    const many = !later && !question && !co.auto && profile.candidates > 1;
+    let bestOf: string | null = null;
+    const res = await waitForReply(doc, settings.model,
+      many ? sendBest(messages, mode, profile.candidates, note => { bestOf = note; }) : send(messages, later, mode), log,
+      many ? `Writing ${profile.candidates} answers at once with ${settings.model}...` : later ? undefined : co.waitLabel, s.hold);
     if (res.kind !== 'reply') return res;
     if (ide.project !== project) return { kind: 'cancel' };   // a different project was opened meanwhile
     let reply = res.text, metrics = res.metrics;
@@ -699,7 +727,10 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     if (got.result && !got.result.problems.length && !co.auto) {
       let reviewed = false, corrected = 0;
       for (let r = 1; r <= profile.reviewRounds; r++) {
-        const asked = trimConversation([...convo, { role: 'user', content: REVIEW_REQUEST }], budget);
+        const text = trimConversation([...convo, { role: 'user', content: REVIEW_REQUEST }], budget);
+        // form mode at Thorough and Maximum: the model sees the form it proposed
+        const picture = profile.pictureReview && co.reviewPicture && got.result && picturesOn(settings) ? await co.reviewPicture(got.result) : null;
+        const asked = picture ? withPicture(text, picture, '\nThis is how your proposal looks; check the layout too: nothing overlaps or is cut off, and it looks as asked.') : text;
         log.separator();
         const label = profile.reviewRounds > 1 ? `Reviewing the answer (round ${r} of ${profile.reviewRounds})...` : 'Reviewing the answer...';
         const look = await waitForReply(doc, settings.model, send(asked, true, 'review', true), log, label);
@@ -717,6 +748,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       }
       if (reviewed && got.result) got.result.notes.push(corrected ? `The AI reviewed its answer and corrected it${corrected > 1 ? ` ${corrected} times` : ''}.` : 'The AI reviewed its answer against the request: no changes needed.');
     }
+    if (bestOf && got.result) got.result.notes.push(bestOf);
     return { kind: 'done', result: got.result, reply, metrics, messages: convo, answer: !got.result && !!co.answers && isProse(reply) && !got.refused,
       ...(!got.result && got.refused ? { details: got.refused.details } : {}) };
   };
@@ -887,7 +919,8 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
       try { ide.stack.execute(formOpsToCommand(ide.project, o.itemId, a.parsed, 'AI changes')); }
       catch (e) { await warn(doc, e instanceof Error ? e.message : String(e)); }
     }, { mode: 'form', structured: { responseFormat: FORM_RESPONSE_FORMAT, structuredOutputs: FORM_STRUCTURED_OUTPUTS },
-      complaintPicture: !s.request || s.request.formPicture ? a => (a.layout && a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined });
+      complaintPicture: !s.request || s.request.formPicture ? a => (a.layout && a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
+      reviewPicture: !s.request || s.request.formPicture ? a => (a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined });
 }
 
 /** CommandButtons the ops add whose Click procedure is missing, and buttons and menu items whose Click procedure has no

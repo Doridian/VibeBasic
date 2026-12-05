@@ -21,6 +21,10 @@ export interface EffortProfile {
   runFixRounds: number;
   /** AI Wizard: plan the program (controls, events, test cases) before it is built, and run the test cases afterwards. */
   plan: boolean;
+  /** Answers written at once for the first request; the one the checks like best goes on (1: just one). */
+  candidates: number;
+  /** Form mode: the review round gets a picture of the proposed form (when the model can see). */
+  pictureReview: boolean;
 }
 
 export const EFFORT_LEVELS: EffortLevel[] = ['quick', 'normal', 'thorough', 'max'];
@@ -30,15 +34,15 @@ export const EFFORT_LABELS: Record<EffortLevel, string> = {
 export const EFFORT_HINTS: Record<EffortLevel, string> = {
   quick: 'Low thinking and one repair round: fast, for small changes.',
   normal: 'The thinking level from Options and one repair round.',
-  thorough: 'Extra high thinking, up to 3 repair rounds, then the AI reviews its answer against your request. The AI Wizard plans first and tests the program. Several times slower.',
-  max: 'Extra high thinking, up to 5 repair rounds and two reviews; the AI Wizard plans and tests. The slowest; for big programs and hard changes.',
+  thorough: 'Extra high thinking, up to 3 repair rounds, then the AI reviews its answer (and a picture of the form) against your request. The AI Wizard plans first and tests the program. Several times slower.',
+  max: 'As Thorough, but 3 answers are written at once and the best goes on, with up to 5 repair rounds and two reviews. The slowest; a server that runs one request at a time takes three times as long.',
 };
 
 export const EFFORT_PROFILES: Record<EffortLevel, EffortProfile> = {
-  quick: { thinking: 'low', repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3, plan: false },
-  normal: { repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3, plan: false },
-  thorough: { thinking: 'xhigh', minTokens: 131072, repairRounds: 3, reviewRounds: 1, fastFollowUp: false, runFixRounds: 5, plan: true },
-  max: { thinking: 'xhigh', minTokens: 262144, repairRounds: 5, reviewRounds: 2, fastFollowUp: false, runFixRounds: 6, plan: true },
+  quick: { thinking: 'low', repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3, plan: false, candidates: 1, pictureReview: false },
+  normal: { repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3, plan: false, candidates: 1, pictureReview: false },
+  thorough: { thinking: 'xhigh', minTokens: 131072, repairRounds: 3, reviewRounds: 1, fastFollowUp: false, runFixRounds: 5, plan: true, candidates: 1, pictureReview: true },
+  max: { thinking: 'xhigh', minTokens: 262144, repairRounds: 5, reviewRounds: 2, fastFollowUp: false, runFixRounds: 6, plan: true, candidates: 3, pictureReview: true },
 };
 
 export const effortProfile = (level: EffortLevel | undefined): EffortProfile => EFFORT_PROFILES[level ?? 'normal'] ?? EFFORT_PROFILES.normal;
