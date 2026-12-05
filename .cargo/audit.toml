@@ -1,0 +1,16 @@
+# cargo audit settings, read when it runs from the repository root: cargo audit --file src-tauri/Cargo.lock
+
+[advisories]
+ignore = [
+  # chrono is unmaintained. Only the lockfile lists it: it is an optional dependency of serde_with (through Tauri's
+  # tauri-utils) that no target enables, so it is never compiled into VibeBasic. Check with
+  #   cargo tree --manifest-path src-tauri/Cargo.toml -i chrono --target all -e normal,build
+  # which prints nothing. If that ever lists chrono, remove this entry. (Issue #31)
+  "RUSTSEC-2026-0543",
+]
+
+[output]
+# any other warning (unmaintained, unsound, yanked) fails the audit instead of passing quietly
+deny = ["warnings"]
+# cargo-audit 0.23 refuses an [output] table without it
+quiet = false
