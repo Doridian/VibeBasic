@@ -115,6 +115,12 @@ describe('SoundFX control', () => {
     t.played[3].end();
     expect(t.raised).toEqual([['Done', ['music']]]);
     expect(vbError(() => t.call('PlayNotes', 'C H')).description).toMatch(/Unknown note command "H"/);
+    // a ready-made song, bare or as song:, and common words for presets
+    t.call('PlayNotes', 'arcade', 40, true);
+    expect(t.played.at(-1)!.samples).toBe(samplesOf('song:arcade'));
+    t.call('Play', 'gameover');
+    expect(t.played.at(-1)!.samples).toEqual(samplesOf('lose'));
+    expect(vbError(() => t.call('Play', 'song:jazz')).description).toMatch(/Unknown song "jazz"/);
   });
 
   test('Define adds or changes a named sound and checks its recipe at once', () => {

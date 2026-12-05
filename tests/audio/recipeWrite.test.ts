@@ -48,3 +48,13 @@ test('randomRecipe always makes a valid recipe', () => {
     expect(r.spec).not.toBeNull();
   }
 });
+
+test('common words name presets: game over is lose, score is coin, plurals and spacing do not matter', async () => {
+  const { presetOf, PRESET_ALIASES, PRESETS, parseRecipe: parse, recipePreset: rp } = await import('../../src/audio/recipe');
+  expect(['gameover', 'Game Over', 'game_over', 'score', 'Coins', 'explode', 'fire', 'victory', 'damage', 'levelup', 'warning', 'laser', 'nothing'].map(presetOf))
+    .toEqual(['lose', 'lose', 'lose', 'coin', 'coin', 'explosion', 'shoot', 'win', 'hurt', 'powerup', 'alarm', 'laser', '']);
+  for (const [w, p] of Object.entries(PRESET_ALIASES)) { expect(PRESETS[p], w).toBeDefined(); expect(PRESETS[w], `${w} is a preset and an alias`).toBeUndefined(); }
+  expect(parse('gameover:pitch=0.8').errors).toEqual([]);
+  expect(rp('Explode:length=1')).toBe('explosion');
+  expect(parse('expode').errors[0]).toMatch(/Did you mean "explosion"/);
+});

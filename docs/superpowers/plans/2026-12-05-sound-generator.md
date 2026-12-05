@@ -117,6 +117,11 @@ Sfx1.SaveWav "boom", App.Path & "\boom.wav"
 - [x] Presets `win` and `lose` are tunes in the note language (`PRESETS[...].notes`); pitch transposes them, length stretches them, and wave, volume, repeat, vibrato, duty and the filters apply.
 - [x] Music works wherever a recipe does (`notes:...` in Sounds, Play, PlayLoop, Define, SaveWav), the AI notes teach it, the answer checks catch wrong notes, and the sound designer shows and plays it.
 
+### Task 8: Easier for small models
+- [x] Preset aliases: plain words (gameover, score, fire, explode ...) name presets (`PRESET_ALIASES`, `presetOf`), and did-you-mean goes through them (`closestPreset`).
+- [x] Ready-made songs (`SONGS`: arcade, calm, chase, spooky, victory) as `song:name` wherever a sound goes, and as a bare name in PlayNotes; the AI notes list them first.
+- [ ] Next ideas: never stop a game on a wrong sound name (play the closest, warn in Immediate); skip a Play of the same sound within ~50 ms; a full worked example in the notes; an eval with a real local model.
+
 ### Task 7: Docs and examples
 - [x] README: SoundFX in the Controls list and the AI section; a screenshot of the sound designer.
 - [x] The GameView demo (`src/dev/gameDemo.ts`) and the rocket game example get sounds.

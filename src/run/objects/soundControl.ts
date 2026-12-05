@@ -2,11 +2,10 @@
 // per line, plus what Define adds) or a recipe written in place ("laser:pitch=1.4"); audio/synth.ts renders it once and it is
 // cached. The session's AudioOut plays it (silent but timed without a sound device). At most MaxVoices play at once: the oldest
 // stops first. Done(Name) is raised when a sound finishes by itself, not when it is stopped. Music is a sound text that starts
-// with "notes:" (audio/notes.ts); PlayNotes plays one under the name "music".
-import { isNotes } from '../../audio/notes';
-import { closest, PRESET_NAMES } from '../../audio/recipe';
+// with "notes:" or is a ready-made "song:" (audio/notes.ts); PlayNotes plays one under the name "music".
+import { closest, closestPreset, presetOf, PRESET_NAMES } from '../../audio/recipe';
 import type { AudioOut, Voice } from '../../audio/output';
-import { renderSound } from '../../audio/sound';
+import { playNotesText, renderSound } from '../../audio/sound';
 import { encodeWav } from '../../audio/wav';
 import { VBRuntimeError } from '../../lang/errors';
 import { Empty, Missing, VBRef, toBool, toNumber, toStr, type VBValue } from '../../lang/values';
@@ -63,9 +62,9 @@ export class SoundControl implements RichControl {
     const s = sound.trim();
     const named = this.named.get(s.toLowerCase());
     if (named) return named;
-    if (s.includes(':') || PRESET_NAMES.includes(s.toLowerCase())) return s;
+    if (s.includes(':') || presetOf(s)) return s;
     const names = [...this.named.keys()];
-    const near = closest(s.toLowerCase(), [...names, ...PRESET_NAMES]);
+    const near = closest(s.toLowerCase(), names) ?? closestPreset(s);
     throw new VBRuntimeError(5, `Invalid procedure call or argument: no sound named "${s}" in ${this.h.name}.Sounds, and it is not a preset`
       + (near ? `. Did you mean "${near}"?` : ` (presets: ${PRESET_NAMES.join(', ')}).`));
   }
@@ -108,7 +107,7 @@ export class SoundControl implements RichControl {
         if (!given(args[0])) throw new VBRuntimeError(449);
         const notes = toStr(args[0]);
         this.stop('music');   // one song at a time
-        return this.start(isNotes(notes) ? notes : `notes:${notes}`, args[1], undefined, given(args[2]) && toBool(args[2]), 'music');
+        return this.start(playNotesText(notes), args[1], undefined, given(args[2]) && toBool(args[2]), 'music');
       }
       case 'stop':
         this.stop(args[0]);

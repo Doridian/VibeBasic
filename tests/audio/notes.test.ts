@@ -81,3 +81,21 @@ test('win and lose are tunes; pitch transposes them, length stretches them, repe
   for (let i = 1; i < head.length; i++) if ((head[i - 1] < 0) !== (head[i] < 0)) crossings++;
   expect(Math.abs(crossings - 2 * 523 * 0.08)).toBeLessThan(12);
 });
+
+test('ready-made songs: each parses cleanly, loops fill whole bars, and they play as song:name', async () => {
+  const { SONGS, SONG_NAMES, songNotes, isSong } = await import('../../src/audio/notes');
+  const { playNotesText, isMusic } = await import('../../src/audio/sound');
+  for (const name of SONG_NAMES) {
+    const r = parseNotes(SONGS[name].notes);
+    expect([r.errors, r.warnings], name).toEqual([[], []]);
+    const bar = 4 * 60 / Number(/T(\d+)/.exec(SONGS[name].notes)![1]);
+    if (SONGS[name].about.includes('(loop)') || SONGS[name].about.includes('; loop)')) expect(Number.isInteger(+(r.song!.length / bar).toFixed(6)), name).toBe(true);
+    expect(checkSound(`song:${name}`).ok).toBe(true);
+  }
+  expect(isSong('Song: Arcade') && isMusic('song:calm') && isMusic('notes:C')).toBe(true);
+  expect(songNotes('song:Spooky').notes).toBe(SONGS.spooky.notes);
+  expect(checkSound('song:arcde').errors[0]).toBe('Unknown song "arcde". Did you mean "arcade"? Songs: arcade, calm, chase, spooky, victory.');
+  expect(renderSound('song:victory', 8000).samples!.length).toBe(renderNotes(SONGS.victory.notes, 8000).length);
+  // PlayNotes takes a song name bare or with song:, and anything else as notes
+  expect(['arcade', 'Song:calm', 'notes:CDE', 'T120 CDE'].map(playNotesText)).toEqual(['song:arcade', 'Song:calm', 'notes:CDE', 'notes:T120 CDE']);
+});

@@ -1,8 +1,8 @@
 // Checks of the sounds in an AI answer: the Sounds lines of each SoundFX on the form, and the sound names and recipes the code passes
 // to its Play, PlayLoop, PlayNotes, IsPlaying, Stop, SaveWav and Define as string literals. A wrong one would be run-time error 5, so it goes
 // back to the model as a problem (with the closest valid name) instead. Sound names made at run time (variables) are not checked.
-import { closest, PRESET_NAMES } from '../audio/recipe';
-import { checkSound } from '../audio/sound';
+import { closest, closestPreset, presetOf, PRESET_NAMES } from '../audio/recipe';
+import { checkSound, playNotesText } from '../audio/sound';
 import { soundsOf } from '../run/objects/soundControl';
 import type { FormDef } from '../model/types';
 
@@ -51,7 +51,7 @@ export function soundProblems(form: FormDef | null, code: string, allCode = code
     }
     for (const m of line.matchAll(NOTES)) {
       if (!named.has(m[1].toLowerCase())) continue;
-      const r = checkSound(`notes:${m[2].replace(/^\s*notes\s*:/i, '')}`);
+      const r = checkSound(playNotesText(m[2]));
       if (!r.ok) report(`${m[1]}.PlayNotes "${m[2]}": ${r.errors[0]}`);
     }
     for (const m of line.matchAll(PLAY)) {
@@ -59,12 +59,12 @@ export function soundProblems(form: FormDef | null, code: string, allCode = code
       const s = m[3].trim();
       if (!names || !s || names.has(s.toLowerCase())) continue;
       const call = `${m[1]}.${m[2]} "${m[3]}"`;
-      if (s.includes(':') || PRESET_NAMES.includes(s.toLowerCase())) {
+      if (s.includes(':') || presetOf(s)) {
         const r = checkSound(s);
         if (!r.ok) report(`${call}: ${r.errors[0]}`);
         continue;
       }
-      const near = closest(s.toLowerCase(), [...names, ...PRESET_NAMES]);
+      const near = closest(s.toLowerCase(), [...names]) ?? closestPreset(s);
       report(`${call}: there is no sound "${s}" in ${m[1]}.Sounds and it is not a preset${near ? `. Did you mean "${near}"?` : `; add "${s}|<recipe>" to ${m[1]}.Sounds or use a preset (${PRESET_NAMES.join(', ')}).`}`);
     }
   }

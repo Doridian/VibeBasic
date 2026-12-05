@@ -22,6 +22,32 @@ const PREFIX = /^\s*notes\s*:/i;
 /** Whether a sound text is music ("notes:..."), not a recipe. */
 export const isNotes = (text: string): boolean => PREFIX.test(String(text ?? ''));
 
+/**
+ * Ready-made music, so a model that cannot write a melody need not: `PlayNotes "song:arcade", 40, True`, or "song:calm" in Sounds
+ * or Play. The loops end on a full bar, so they loop without a stumble.
+ */
+export const SONGS: Readonly<Record<string, { about: string; notes: string }>> = {
+  arcade: { about: 'cheerful, bouncy game music (loop)', notes: 'T150 L8 V60 O4 CEGECEGO5C | O3AO4CECO3AO4CEC | O3FAO4CO3A GBO4DO3B | O4CEGO5C4.R4' },
+  calm: { about: 'slow, peaceful (menus, puzzles; loop)', notes: 'T90 L4 V60 Wsine O4 EGAG | EDC2 | DEGE | D2.R4' },
+  chase: { about: 'fast and tense (danger, a timer running out; loop)', notes: 'T170 L16 V50 O3 EEO4EO3E EEO4EO3E GGO4GO3G F#F#O4F#O3F# | EEO4EO3E EEO4EO3E AAO4AO3A GGO4GO3G' },
+  spooky: { about: 'slow and eerie (night, a haunted house; loop)', notes: 'T70 L4 V60 Wtriangle O3 AO4CED# | DCO3BG# | A2E2 | A1' },
+  victory: { about: 'a short fanfare when the game is won (not a loop)', notes: 'T140 L8 V70 O4 GGGO5C2 O4AB O5C2.' },
+};
+export const SONG_NAMES: readonly string[] = Object.keys(SONGS);
+
+const SONG = /^\s*song\s*:\s*(.*)$/i;
+/** Whether a sound text is a ready-made song ("song:arcade"). */
+export const isSong = (text: string): boolean => SONG.test(String(text ?? ''));
+
+/** The notes of "song:name" (or a bare song name), or an error that names the songs. */
+export function songNotes(text: string): { notes: string | null; error: string } {
+  const m = SONG.exec(String(text ?? ''));
+  const name = (m ? m[1] : String(text ?? '')).trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (SONGS[name]) return { notes: SONGS[name].notes, error: '' };
+  const near = closest(name, SONG_NAMES);
+  return { notes: null, error: `Unknown song "${name}".${near ? ` Did you mean "${near}"?` : ''} Songs: ${SONG_NAMES.join(', ')}.` };
+}
+
 const OFFSET: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const COMMANDS = 'notes A to G, R (rest), T (tempo), O (octave), < >, L (length), V (volume), W (wave), N (note number), MS/MN/ML';
 

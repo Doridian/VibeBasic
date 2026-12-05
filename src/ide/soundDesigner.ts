@@ -9,8 +9,7 @@ import { SilentOut, WebAudioOut, type AudioOut, type Voice } from '../audio/outp
 import {
   KEYS, mutateSpec, parseRecipe, presetSpec, PRESET_NAMES, PRESETS, randomRecipe, recipePreset, specRecipe, WAVES, type SoundSpec, type Wave,
 } from '../audio/recipe';
-import { isNotes } from '../audio/notes';
-import { checkSound, renderSound } from '../audio/sound';
+import { checkSound, isMusic, renderSound } from '../audio/sound';
 import { renderSpec, SAMPLE_RATE } from '../audio/synth';
 import { encodeWav } from '../audio/wav';
 import { loadAiSettings } from '../ai/settings';
@@ -209,7 +208,7 @@ export async function editSounds(env: CustomEditorEnv): Promise<void> {
   const show = (keepText = false) => {
     renderList();
     const it = current();
-    const music = !!it && isNotes(it.recipe);
+    const music = !!it && isMusic(it.recipe);
     for (const el of [name, recipe, play, exportWav, remove]) (el as HTMLInputElement).disabled = !it;
     for (const el of [preset, wave, randomize, mutate, ...sliders.map(s => s.input)]) (el as HTMLInputElement).disabled = !it || music;   // music: notes only
     if (!it) { name.value = ''; recipe.value = ''; message.textContent = 'Add a sound to start.'; drawWave(canvas, null); return; }

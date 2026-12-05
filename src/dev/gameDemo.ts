@@ -1,6 +1,6 @@
 // Dev page: a small game written for GameView, run by the real run session in this page (InlineFormHost: the form is drawn here, not in
 // a window of its own). Open http://localhost:1420/dev/game.html while `npm run dev` is running. Arrow keys move, a click drops a star.
-// Sfx1, a SoundFX, plays a start jingle and the sounds: a blip for each rock dodged, a coin for a star, an explosion at the end.
+// Sfx1, a SoundFX, plays a start jingle, then the arcade song on a loop, and the sounds: a blip for each rock dodged, a coin for a star, an explosion at the end.
 import { VBRuntimeError } from '../lang/errors';
 import { newControl, newForm, newProject } from '../model/controls';
 import { InlineFormHost } from '../run/inlineFormHost';
@@ -47,11 +47,13 @@ Private Sub Game1_Collision(ByVal A As Object, ByVal B As Object)
     If A = "player" And B = "rock" And Not Over Then
         Over = True: Player.Text = "💥": Player.Angle = 0
         Sfx1.Play "boom"
+        Sfx1.Stop "music": Sfx1.Play "gameover"
     End If
 End Sub
 
 Private Sub Sfx1_Done(ByVal Name As String)
     Debug.Print "done: " & Name
+    If Name = "music" And Not Over Then Sfx1.PlayNotes "song:arcade", 25, True   ' after the jingle: music on a loop
 End Sub
 
 Private Sub Game1_MouseDown(Button As Integer, Shift As Integer, X As Single, Y As Single)

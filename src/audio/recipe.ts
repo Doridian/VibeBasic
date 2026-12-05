@@ -115,6 +115,49 @@ export const PRESETS: Readonly<Record<string, { about: string; spec: Partial<Sou
 
 export const PRESET_NAMES: readonly string[] = Object.keys(PRESETS);
 
+/**
+ * Words a small model writes for a preset without reading the list ("gameover", "score", "explode"), each to its preset. Matched
+ * without case, spaces, _ or -, and a plural s ("game_over", "Coins"). A name in a SoundFX's Sounds always wins over these.
+ */
+export const PRESET_ALIASES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries({
+  coin: 'score point money gem gold collect ding reward star',
+  pickup: 'item grab get loot key',
+  jump: 'hop leap jumping',
+  laser: 'zap blaster beam pew raygun',
+  shoot: 'fire shot gun gunshot bullet',
+  explosion: 'explode boom bang blast crash destroy bomb',
+  hit: 'punch impact smack thud kick knock',
+  hurt: 'ouch damage pain injured ow',
+  powerup: 'levelup upgrade bonus power heal health',
+  powerdown: 'leveldown downgrade weaken shrink',
+  blip: 'beep tick text talk',
+  click: 'button tap press',
+  select: 'menu choose confirm ok',
+  step: 'walk footstep run',
+  bounce: 'boing spring bump ball',
+  alarm: 'warning siren danger alert error buzzer',
+  win: 'victory success complete levelcomplete finish winner yay',
+  lose: 'gameover fail failure defeat death die dead lost loser',
+}).flatMap(([preset, words]) => words.split(' ').map(w => [w, preset])));
+
+/** The preset closest to a misspelt word, through its name or an alias ("expode" is near "explode": explosion), or null. */
+export function closestPreset(word: string): string | null {
+  const c = closest(String(word ?? '').trim().toLowerCase(), [...PRESET_NAMES, ...Object.keys(PRESET_ALIASES)]);
+  return c === null ? null : PRESETS[c] ? c : PRESET_ALIASES[c];
+}
+
+/** The preset a word names, itself or by an alias ("Game Over" is lose); '' when it names none. */
+export function presetOf(word: string): string {
+  const w = String(word ?? '').trim().toLowerCase();
+  if (PRESETS[w]) return w;
+  const k = w.replace(/[\s_-]+/g, '');
+  for (const c of k.endsWith('s') && k.length > 3 ? [k, k.slice(0, -1)] : [k]) {
+    if (PRESETS[c]) return c;
+    if (PRESET_ALIASES[c]) return PRESET_ALIASES[c];
+  }
+  return '';
+}
+
 /** The longest sound a recipe may make, all repeats together. */
 export const MAX_TOTAL_SECONDS = 6;
 
@@ -192,9 +235,10 @@ export function parseRecipe(text: string): ParsedRecipe {
   const colon = src.indexOf(':');
   const presetWord = (colon < 0 ? src : src.slice(0, colon)).trim().toLowerCase();
   const rest = colon < 0 ? '' : src.slice(colon + 1);
-  const preset = PRESETS[presetWord];
+  const preset = PRESETS[presetOf(presetWord)];
   if (!preset) {
-    const hint = presetWord.includes('=') ? ' A recipe starts with a preset and a colon, such as "tone:freq=440".' : didYouMean(presetWord, PRESET_NAMES);
+    const near = closestPreset(presetWord);
+    const hint = presetWord.includes('=') ? ' A recipe starts with a preset and a colon, such as "tone:freq=440".' : near ? ` Did you mean "${near}"?` : '';
     errors.push(`Unknown sound preset "${presetWord}".${hint || ` Presets: ${PRESET_NAMES.join(', ')}.`}`);
     return { spec: null, errors, warnings };
   }
@@ -266,8 +310,7 @@ export function presetSpec(preset: string): SoundSpec {
 
 /** The preset a recipe starts with ('' when it has none that is known). */
 export const recipePreset = (text: string): string => {
-  const w = String(text ?? '').split(':')[0].trim().toLowerCase();
-  return PRESETS[w] ? w : '';
+  return presetOf(String(text ?? '').split(':')[0]);
 };
 
 /** A number written short: at most 3 significant digits, no trailing zeros. */
