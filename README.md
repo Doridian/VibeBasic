@@ -8,6 +8,8 @@ A Visual Basic 6 clone for macOS, Windows and Linux, with the authentic Windows 
 
 Design forms, write VB6 code and run it, in the Windows 98 look you remember.
 
+Like the project? [Support it on Ko-fi](https://ko-fi.com/stigern).
+
 ## What it does
 
 - **New and recent projects:** the startup chooser offers Standard EXE, MDI Application, Sub Main, Data Project and AI Wizard, plus Existing and Recent tabs. It also includes runnable Text Editor (plain-text files, File/Edit menus and a status line), Drawing App (colours, brush sizes and a canvas) and Serial Terminal (port, baud rate and text send/receive) presets with editable VB code. File > New Project opens it again; recently opened and saved projects also appear in the File menu.
@@ -118,6 +120,12 @@ VibeBasic is a hobby project and a work in progress by [Stig Moen](https://stige
 Not supported yet: `Declare` (calling DLLs and system APIs), UserControls, Property Pages and other ActiveX designers, the OLE container, DDE, and some rarely used members of the bigger controls. VibeBasic runs VB6-style code in its own interpreter; it does not run VB6 `.exe` files or real ActiveX `.ocx` files.
 
 The look is inspired by Visual Basic 6 and Windows 98. The UI uses [98.css](https://github.com/jdan/98.css). All icons and Agent characters are original artwork.
+
+## Support the project
+
+If you like VibeBasic and want to support its development, you can buy me a coffee on Ko-fi. Every donation is appreciated.
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/stigern)
 
 ## License
 
