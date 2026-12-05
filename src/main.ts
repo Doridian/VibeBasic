@@ -2,7 +2,9 @@ import { getBackend } from './backend/backend';
 import { boot } from './boot';
 import { blockBrowserKeys } from './browserKeys';
 import { requestQuit, showErrorBox, startRuntime } from './runtime/runtimeMain';
+import { watchFontScale } from './ui98/fontScale';
 
+watchFontScale();
 blockBrowserKeys(window);
 const backend = getBackend();
 void boot(backend, {

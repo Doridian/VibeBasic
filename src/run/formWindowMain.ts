@@ -13,6 +13,7 @@ import type { PropValue } from '../model/types';
 import type { FormSnapshot, ToWindow } from './protocol';
 import type { PrintJob } from './printing';
 import { mountPrintPreview } from './printView';
+import { watchFontScale } from '../ui98/fontScale';
 import type { FromPayload } from './tauriFormHost';
 import type { FileDrag } from './dragDrop';
 import { ctrlLike, guessPlatform, isMac, setPlatform } from '../platform';
@@ -21,6 +22,7 @@ import { blockBrowserKeys } from '../browserKeys';
 // A form window may call no app command (not even `platform`): its own webview's user agent names the OS. Its paths are the
 // system's (DirListBox, FileListBox).
 setPlatform(guessPlatform());
+watchFontScale();
 blockBrowserKeys(window);
 
 // MMControl / MediaPlayer: this window reads a file the main window opened, by its token (media_read is the only app command a
