@@ -130,3 +130,9 @@ If you like VibeBasic and want to support its development, you can buy me a coff
 ## License
 
 VibeBasic is released under the [MIT License](LICENSE). The bundled 98.css and fonts in `src/ui98/vendor/` keep their own licenses, which are next to them in that folder.
+
+## More nostalgia
+
+Looking for more 90s nostalgia? Check out [Bevel95](https://github.com/madkmedia/Bevel95) by madkmedia.
+
+[![Bevel95 by madkmedia](docs/images/bevel95.png)](https://github.com/madkmedia/Bevel95)
