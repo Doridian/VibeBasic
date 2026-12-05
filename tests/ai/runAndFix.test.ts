@@ -203,3 +203,18 @@ describe('Tools > Run, Test and Fix with AI', () => {
     expect(document.querySelector('.dlg98')).toBeNull();
   });
 });
+
+test('a try does not cancel an IDE dialog that is open meanwhile (the form windows close without an Escape reaching it)', async () => {
+  const { holdDialog } = await import('../../src/ai/askDialog');
+  const p = newProject();
+  const f = newForm('Form1', 'Private Sub cmdGo_Click()\nEnd Sub');
+  const c = newControl(f, 'CommandButton', { left: 0, top: 0 }, null);
+  c.name = 'cmdGo';
+  f.controls.push(c);
+  p.forms = [f];
+  const hold = holdDialog(document, 'Trying the program...');
+  expect((await tryProgram(p, {} as Backend, document, { pauseMs: 0 })).kind).toBe('ok');
+  await new Promise(r => setTimeout(r, 10));
+  expect(hold.cancelled()).toBe(false);
+  hold.close();
+});

@@ -788,7 +788,9 @@ export function mountFormWindow(root: HTMLElement, s: FormSnapshot, post: (m: Fr
       dnd.dispose();
       observer?.disconnect();
       mdi?.dispose();
-      // an open combo list holds a document listener until it is closed
+      // an open combo list holds a document listener until it is closed. The form leaves the page first: an IDE dialog
+      // listens for Escape on the document (capture), and would take this one as Cancel (the AI Wizard's progress dialog did).
+      surface.el.remove();
       for (const v of surface.views.values()) v.inputEl?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       for (const l of layers.values()) l.dispose();
       screenStyle?.remove();

@@ -166,7 +166,9 @@ export async function wizardDialog(doc: Document, o: { copy?: (text: string) => 
   const tryIt = check('Try the program and fix run-time errors', c.runAndFix);
   tryIt.el.classList.add('aiw-try');
   const tryTitle = (level: EffortLevel) => `Once the form is made, the program runs out of sight: numbers, nothing and nonsense go into its text boxes and its buttons are clicked. `
-    + `A run-time error goes to the AI and its fix is applied (up to ${effortProfile(level).runFixRounds} fixes at this Effort). Files go to a scratch area, never to your disk; Undo takes all the fixes back at once.`;
+    + `A run-time error goes to the AI and its fix is applied (up to ${effortProfile(level).runFixRounds} fixes at this Effort). `
+    + (effortProfile(level).plan ? 'At this Effort the AI plans the program first, and the test cases of its plan are run too; a failed one goes to the AI as well. ' : '')
+    + 'Files go to a scratch area, never to your disk; Undo takes all the fixes back at once.';
   // how hard the AI works
   const effort = select(EFFORT_LEVELS.map(id => ({ id, label: EFFORT_LABELS[id] })), c.effort);
   effort.setAttribute('aria-label', 'Effort');

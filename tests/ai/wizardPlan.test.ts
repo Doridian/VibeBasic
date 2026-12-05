@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+import { afterEach, expect, test, vi } from 'vitest';
+import { askAi } from '../../src/ai/askDialog';
+import { type Trial, runAndFix, runPlanTests, TEST_IS_WRONG, type TestRun } from '../../src/ai/runAndFix';
+import { loadAiSettings } from '../../src/ai/settings';
+import { parsePlan, shows, withPlan, type PlanTest, type WizardPlan } from '../../src/ai/wizardPlan';
+import type { Backend } from '../../src/backend/backend';
+import { IdeState } from '../../src/ide/ideState';
+import { newControl, newForm, newProject } from '../../src/model/controls';
+
+afterEach(() => { document.body.innerHTML = ''; });
+
+const PLAN = {
+  summary: 'A tip calculator.',
+  controls: [
+    { name: 'txtBill', type: 'TextBox', purpose: 'bill' }, { name: 'txtPeople', type: 'TextBox', purpose: 'people' },
+    { name: 'cmdCalc', type: 'CommandButton', purpose: 'calculate' }, { name: 'lblEach', type: 'Label', purpose: 'per person' },
+  ],
+  behaviour: ['cmdCalc_Click: each = bill * 1.15 / people, 2 decimals'],
+  tests: [
+    { name: 'two people', steps: [{ set: 'txtBill', value: '100' }, { set: 'txtPeople', value: '2' }, { click: 'cmdCalc' }], expect: [{ control: 'lblEach', shows: '57.50' }] },
+    { name: 'empty bill', steps: [{ set: 'txtBill', value: '' }, { click: 'cmdCalc' }], expect: [{ msgbox: 'bill' }] },
+  ],
+};
+
+test('parsePlan reads the plan from a fenced reply and keeps its test cases', () => {
+  const r = parsePlan(`Here it is:\n\`\`\`json\n${JSON.stringify(PLAN)}\n\`\`\``);
+  expect(r.problems).toEqual([]);
+  expect(r.plan?.controls.map(c => c.name)).toEqual(['txtBill', 'txtPeople', 'cmdCalc', 'lblEach']);
+  expect(r.plan?.tests).toHaveLength(2);
+  expect(r.plan?.tests[1].expect).toEqual([{ msgbox: 'bill' }]);
+});
+
+test('parsePlan drops test cases that use unknown controls, and says so for a repair round', () => {
+  const bad = { ...PLAN, tests: [...PLAN.tests, { name: 'ghost', steps: [{ click: 'cmdGhost' }], expect: [{ control: 'lblEach', shows: '1' }] }] };
+  const r = parsePlan(JSON.stringify(bad));
+  expect(r.plan?.tests.map(t => t.name)).toEqual(['two people', 'empty bill']);
+  expect(r.problems).toEqual(['Test "ghost" has cmdGhost, which is not in "controls".']);
+  expect(parsePlan('no json here').jsonReason).toBeTruthy();
+  expect(parsePlan(JSON.stringify({ ...PLAN, tests: [] })).problems[0]).toContain('no "tests"');
+});
+
+test('withPlan puts the controls, behaviour and test cases into the build request', () => {
+  const text = withPlan('Build a tip calculator.', parsePlan(JSON.stringify(PLAN)).plan!);
+  expect(text).toContain('Use exactly these control names.');
+  expect(text).toContain('- txtBill (TextBox): bill');
+  expect(text).toContain('- two people: txtBill = "100", txtPeople = "2", click cmdCalc; then lblEach shows "57.50".');
+  expect(text).toContain('- empty bill: txtBill = "", click cmdCalc; then a MsgBox containing "bill".');
+});
+
+test('shows: text contained, or the same number', () => {
+  expect(shows('Each pays: 57.50 kr', '57.50')).toBe(true);
+  expect(shows('Each pays 57,5', '57.50')).toBe(true);
+  expect(shows('57.5', '57.50')).toBe(true);
+  expect(shows('Too HIGH!', 'too high')).toBe(true);
+  expect(shows('28.75', '57.50')).toBe(false);
+  expect(shows('', 'x')).toBe(false);
+});
+
+const TIP_CODE = (factor: string) => [
+  'Private Sub cmdCalc_Click()',
+  '    If Trim(txtBill.Text) = "" Then',
+  '        MsgBox "Type the bill first."',
+  '        Exit Sub',
+  '    End If',
+  `    lblEach.Caption = Format(Val(txtBill.Text) * ${factor} / Val(txtPeople.Text), "0.00")`,
+  'End Sub',
+].join('\n');
+function tipProject(factor: string) {
+  const p = newProject();
+  const f = newForm('Form1', TIP_CODE(factor));
+  const add = (type: 'TextBox' | 'CommandButton' | 'Label', name: string, top: number) => {
+    const c = newControl(f, type, { left: 0, top }, null);
+    c.name = name;
+    f.controls.push(c);
+  };
+  add('TextBox', 'txtBill', 0); add('TextBox', 'txtPeople', 400); add('CommandButton', 'cmdCalc', 800); add('Label', 'lblEach', 1200);
+  p.forms = [f];
+  return p;
+}
+const tests = (): PlanTest[] => parsePlan(JSON.stringify(PLAN)).plan!.tests;
+
+test('runPlanTests runs each case in a fresh hidden run: values in, clicks, then the Label and the MsgBox are checked', async () => {
+  const pass = await runPlanTests(tipProject('1.15'), {} as Backend, document, tests(), { pauseMs: 0 });
+  expect(pass).toEqual({ kind: 'pass', passed: 2, skipped: [] });
+  const fail = await runPlanTests(tipProject('1.15 / 2'), {} as Backend, document, tests(), { pauseMs: 0 });
+  expect(fail.kind).toBe('fail');
+  if (fail.kind !== 'fail') return;
+  expect(fail.test.name).toBe('two people');
+  expect(fail.got).toBe('lblEach shows "28.75"');
+  expect(document.body.children).toHaveLength(0);
+});
+
+test('runPlanTests leaves out a case whose control the form lacks', async () => {
+  const extra: PlanTest = { name: 'missing', steps: [{ click: 'cmdNope' }], expect: [{ msgbox: '' }] };
+  const r = await runPlanTests(tipProject('1.15'), {} as Backend, document, [extra, ...tests()], { pauseMs: 0 });
+  expect(r).toEqual({ kind: 'pass', passed: 2, skipped: ['missing (no control cmdNope)'] });
+});
+
+function setup(replies: string[]) {
+  const p = tipProject('1.15 / 2');
+  const ide = new IdeState(p);
+  let i = 0;
+  const backend = {
+    loadSettings: async () => ({ baseUrl: 'http://x/v1', model: 'm', apiKey: '' }),
+    aiChat: vi.fn(async () => replies[Math.min(i++, replies.length - 1)]),
+  } as unknown as Backend & { aiChat: ReturnType<typeof vi.fn> };
+  return { p, ide, backend };
+}
+
+test('a failed test case goes to the AI with what was expected and what showed; its fix is applied and the tests pass', async () => {
+  const { p, ide, backend } = setup([`\`\`\`vb\n${TIP_CODE('1.15')}\n\`\`\``]);
+  const trial = vi.fn(async (): Promise<Trial> => ({ kind: 'ok' }));
+  const events: string[] = [];
+  const r = await runAndFix(ide, backend, await loadAiSettings(backend), document,
+    { trial, tests: tests(), request: 'A tip calculator.', onEvent: e => events.push(e) });
+  expect(r).toEqual({ outcome: 'ok', fixed: 1, tests: { total: 2, passed: 2, skipped: 0, wrong: 0 } });
+  const sent = (backend.aiChat.mock.calls[0][3] as { content: string }[]).map(m => m.content).join('\n');
+  expect(sent).toContain('Test: two people');
+  expect(sent).toContain('Expected: lblEach shows "57.50"');
+  expect(sent).toContain('What happened: lblEach shows "28.75"');
+  expect(sent).toContain('A tip calculator.');
+  expect(sent).toContain(TEST_IS_WRONG);
+  expect(p.forms[0].code).toContain('* 1.15 /');
+  expect(events).toContain('2 of 2 test cases passed.');
+  ide.stack.undo();
+  expect(p.forms[0].code).toContain('1.15 / 2');
+});
+
+test('a test the AI calls wrong is left out without a fix', async () => {
+  const { p, ide, backend } = setup([TEST_IS_WRONG]);
+  const trial = vi.fn(async (): Promise<Trial> => ({ kind: 'ok' }));
+  const runs: TestRun[] = [
+    { kind: 'fail', test: tests()[0], got: 'lblEach shows "28.75"', passed: 0, skipped: [] },
+    { kind: 'pass', passed: 1, skipped: [] },
+  ];
+  const runTests = vi.fn(async () => runs.shift()!);
+  const r = await runAndFix(ide, backend, await loadAiSettings(backend), document, { trial, tests: tests(), runTests });
+  expect(r).toEqual({ outcome: 'ok', fixed: 0, tests: { total: 2, passed: 1, skipped: 0, wrong: 1 } });
+  expect((runTests.mock.calls[1] as unknown[])[3]).toHaveLength(1);
+  expect(p.forms[0].code).toContain('1.15 / 2');
+});
+
+test('the AI Wizard at Thorough plans first: the plan goes into the build request and on to afterApply', async () => {
+  const s = new IdeState(newProject());
+  s.setActiveView({ kind: 'designer', formId: s.project.forms[0].id });
+  const build = JSON.stringify({ ops: [{ op: 'form', props: { Caption: 'Tips' } }] });
+  let i = 0;
+  const replies = [JSON.stringify(PLAN), build, 'OK'];
+  const backend = {
+    loadSettings: async () => ({ baseUrl: 'http://x/v1', model: 'm', apiKey: '', thinking: 'medium' }),
+    saveSettings: async () => {}, aiListModels: async () => [],
+    aiChat: vi.fn(async () => replies[Math.min(i++, replies.length - 1)]),
+  } as unknown as Backend & { aiChat: ReturnType<typeof vi.fn> };
+  let got: WizardPlan | undefined;
+  const p = askAi(s, backend, { codeWindowFor: () => null }, document,
+    { prompt: async () => 'A tip calculator', effort: () => 'thorough', plan: true, afterApply: async (_id, _s, plan) => { got = plan; } });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('AI Suggestion'));
+  const sent = (call: number) => (backend.aiChat.mock.calls[call][3] as { content: string }[]).map(m => m.content).join('\n');
+  expect(sent(0)).toContain('You plan a small VB6 program');
+  expect(sent(1)).toContain('Build it following this plan. Use exactly these control names.');
+  expect(sent(1)).toContain('- lblEach (Label): per person');
+  [...document.querySelectorAll<HTMLButtonElement>('.dlg98 button')].find(b => b.textContent === 'OK')!.click();
+  await p;
+  expect(got?.tests.map(t => t.name)).toEqual(['two people', 'empty bill']);
+});
+
+test('the AI Wizard at Normal does not plan', async () => {
+  const s = new IdeState(newProject());
+  s.setActiveView({ kind: 'designer', formId: s.project.forms[0].id });
+  const backend = {
+    loadSettings: async () => ({ baseUrl: 'http://x/v1', model: 'm', apiKey: '' }),
+    saveSettings: async () => {}, aiListModels: async () => [],
+    aiChat: vi.fn(async () => JSON.stringify({ ops: [{ op: 'form', props: { Caption: 'Tips' } }] })),
+  } as unknown as Backend & { aiChat: ReturnType<typeof vi.fn> };
+  const p = askAi(s, backend, { codeWindowFor: () => null }, document, { prompt: async () => 'A tip calculator', effort: () => 'normal', plan: true });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('AI Suggestion'));
+  expect(backend.aiChat).toHaveBeenCalledTimes(1);
+  expect((backend.aiChat.mock.calls[0][3] as { content: string }[]).map(m => m.content).join('\n')).not.toContain('following this plan');
+  [...document.querySelectorAll<HTMLButtonElement>('.dlg98 button')].find(b => b.textContent === 'Cancel')!.click();
+  await p;
+});

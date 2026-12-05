@@ -30,6 +30,7 @@ import { autoFixEventNames, isSyntaxProblem, validateCode } from './validate';
 import { showRequestDialog, requestInstructions, type AskRequest } from './requestDialog';
 import { stripThinking } from './clean';
 import { effortProfile, isReviewOk, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
+import { buildPlanRequest, parsePlan, withPlan, type WizardPlan } from './wizardPlan';
 
 const VB_EXCLAMATION = 48;
 const TITLE = 'VibeBasic';
@@ -137,7 +138,11 @@ export async function exclusive(ide: IdeState, task: () => Promise<void>): Promi
 
 /** `o.prompt`: asks for the request instead of the plain prompt dialog (the AI Wizard's dialog); null cancels.
  *  `o.afterApply`: runs, still as part of this request, once a form-mode proposal was applied (the wizard's run and fix). */
-export interface AskAiOptions { prompt?: () => Promise<string | null>; afterApply?: (itemId: string, settings: AiSettings) => Promise<void>;
+export interface AskAiOptions { prompt?: () => Promise<string | null>;
+  /** After the form proposal was applied; `plan`: the AI Wizard's plan, when one was made (its test cases are run). */
+  afterApply?: (itemId: string, settings: AiSettings, plan?: WizardPlan) => Promise<void>;
+  /** The AI Wizard: plan the program before building it when the Effort says so (EffortProfile.plan). */
+  plan?: boolean;
   /** The Effort when `prompt` (the AI Wizard) replaces the request dialog, asked once the prompt is given. */
   effort?: () => EffortLevel | undefined }
 export function askAi(ide: IdeState, backend: Backend, ui: { codeWindowFor(itemId: string): CodeWindow | null }, doc: Document = document,
@@ -190,8 +195,15 @@ async function askAiNow(ide: IdeState, backend: Backend, ui: { codeWindowFor(ite
     settings = withEffort(settings, request ? request.effort : o.effort?.(), request?.thinking);
     if (request) settings = { ...settings, formPicture: request.formPicture || request.references.length ? undefined : 'off',
       ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}) };
-    const applied = await converseAbout(ide, backend, doc, { settings, hold, project, itemId, codeMode, codeWin, prompt, request: request ?? undefined });
-    if (applied && !codeMode && o.afterApply && ide.project === project) await o.afterApply(itemId, settings);
+    // the AI Wizard at Thorough or Maximum plans first; a plan that failed leaves the request as it was
+    let plan: WizardPlan | undefined;
+    if (o.plan && !codeMode && effortProfile(settings.effort).plan) {
+      const planned = await planProgram({ ide, backend, settings, doc, hold }, prompt);
+      if (planned === 'cancel' || ide.project !== project) return;
+      plan = planned ?? undefined;
+    }
+    const applied = await converseAbout(ide, backend, doc, { settings, hold, project, itemId, codeMode, codeWin, prompt: plan ? withPlan(prompt, plan) : prompt, request: request ?? undefined });
+    if (applied && !codeMode && o.afterApply && ide.project === project) await o.afterApply(itemId, settings, plan);
   } finally { hold.close(); }
 }
 
@@ -213,6 +225,23 @@ async function converseAbout(ide: IdeState, backend: Backend, doc: Document, o: 
   const session: AiSession = { ide, backend, settings, doc, hold, request };
   if (codeMode) return runCodeConversation(session, { first: requestImages(first, request, request?.formPicture), itemId, codeWin: codeWin!, selection, question: questionMode(prompt) });
   return runFormConversation(session, { first, itemId });
+}
+
+/**
+ * The AI Wizard's plan: one conversation without a preview (its check-and-fix rounds as the Effort says). Null when no usable
+ * plan came (the build goes on without one), 'cancel' when the user cancelled.
+ */
+async function planProgram(s: AiSession, wizardPrompt: string): Promise<WizardPlan | null | 'cancel'> {
+  type A = { plan: WizardPlan; notes: string[]; problems: string[] };
+  let got: WizardPlan | null = null;
+  const auto: NonNullable<ConverseOptions['auto']> = {};
+  const analyse = (text: string): Understood<A> => {
+    const r = parsePlan(text);
+    return { result: r.plan ? { plan: r.plan, notes: [], problems: r.problems } : null, jsonReason: r.jsonReason };
+  };
+  await converse<A>(s, buildPlanRequest(wizardPrompt), analyse, async () => 'cancel', a => { got = a.plan; },
+    { mode: 'plan', auto, waitLabel: `Planning the program with ${s.settings.model}...` });
+  return auto.outcome === 'cancel' ? 'cancel' : got;
 }
 
 /** The AI settings, or null after telling the user to set up the server (and opening Options on the AI tab). */
@@ -429,7 +458,8 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
   complaintPicture?: (a: A) => Promise<string | null>;
   /** No preview and no dialogs of its own: a usable proposal is applied at once, anything else ends the conversation.
    *  `outcome` says how it ended (the AI Wizard's run and fix). */
-  auto?: { outcome?: 'applied' | 'cancel' | 'error' | 'not understood'; message?: string };
+  auto?: { outcome?: 'applied' | 'cancel' | 'error' | 'not understood'; message?: string;
+    /** The reply that was not applied (not understood, or words instead of code). */ reply?: string };
   /** The waiting dialog's label for the first round instead of "Waiting for <model>..." (the run and fix names the error). */
   waitLabel?: string }
 
@@ -699,7 +729,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     const auto = co.auto;
     if (ide.project !== project || next.kind === 'cancel') { auto.outcome = 'cancel'; return false; }
     if (next.kind === 'error') { auto.outcome = 'error'; auto.message = next.message; return false; }
-    if (next.kind !== 'done' || !next.result || next.answer) { auto.outcome = 'not understood'; return false; }
+    if (next.kind !== 'done' || !next.result || next.answer) { auto.outcome = 'not understood'; if (next.kind === 'done') auto.reply = next.reply; return false; }
     await apply(next.result);
     auto.outcome = 'applied';
     return true;

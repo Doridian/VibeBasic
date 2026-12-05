@@ -19,6 +19,8 @@ export interface EffortProfile {
   fastFollowUp: boolean;
   /** The most fixes of the AI Wizard's try-and-fix (and Tools > Run, Test and Fix). */
   runFixRounds: number;
+  /** AI Wizard: plan the program (controls, events, test cases) before it is built, and run the test cases afterwards. */
+  plan: boolean;
 }
 
 export const EFFORT_LEVELS: EffortLevel[] = ['quick', 'normal', 'thorough', 'max'];
@@ -28,15 +30,15 @@ export const EFFORT_LABELS: Record<EffortLevel, string> = {
 export const EFFORT_HINTS: Record<EffortLevel, string> = {
   quick: 'Low thinking and one repair round: fast, for small changes.',
   normal: 'The thinking level from Options and one repair round.',
-  thorough: 'Extra high thinking, up to 3 repair rounds, then the AI reviews its answer against your request. Several times slower.',
-  max: 'Extra high thinking, up to 5 repair rounds and two reviews. The slowest; for big programs and hard changes.',
+  thorough: 'Extra high thinking, up to 3 repair rounds, then the AI reviews its answer against your request. The AI Wizard plans first and tests the program. Several times slower.',
+  max: 'Extra high thinking, up to 5 repair rounds and two reviews; the AI Wizard plans and tests. The slowest; for big programs and hard changes.',
 };
 
 export const EFFORT_PROFILES: Record<EffortLevel, EffortProfile> = {
-  quick: { thinking: 'low', repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3 },
-  normal: { repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3 },
-  thorough: { thinking: 'xhigh', minTokens: 131072, repairRounds: 3, reviewRounds: 1, fastFollowUp: false, runFixRounds: 5 },
-  max: { thinking: 'xhigh', minTokens: 262144, repairRounds: 5, reviewRounds: 2, fastFollowUp: false, runFixRounds: 6 },
+  quick: { thinking: 'low', repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3, plan: false },
+  normal: { repairRounds: 1, reviewRounds: 0, fastFollowUp: true, runFixRounds: 3, plan: false },
+  thorough: { thinking: 'xhigh', minTokens: 131072, repairRounds: 3, reviewRounds: 1, fastFollowUp: false, runFixRounds: 5, plan: true },
+  max: { thinking: 'xhigh', minTokens: 262144, repairRounds: 5, reviewRounds: 2, fastFollowUp: false, runFixRounds: 6, plan: true },
 };
 
 export const effortProfile = (level: EffortLevel | undefined): EffortProfile => EFFORT_PROFILES[level ?? 'normal'] ?? EFFORT_PROFILES.normal;

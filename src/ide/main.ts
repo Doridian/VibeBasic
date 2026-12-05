@@ -78,10 +78,16 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   const runWizard = () => {
     let tryIt = false;
     let effort: EffortLevel = 'normal';
+    let request = '';
     void askAi(state, backend, { codeWindowFor: id => getCodeWindow(state, id) }, doc, {
-      prompt: () => wizardDialog(doc, { copy: t => backend.clipboardSetText(t), onRunAndFix: on => { tryIt = on; }, onEffort: e => { effort = e; } }),
-      effort: () => effort,
-      afterApply: (_id, settings) => (tryIt ? runAndFixAndReport(state, backend, settings, doc) : Promise.resolve()),
+      prompt: async () => {
+        const text = await wizardDialog(doc, { copy: t => backend.clipboardSetText(t), onRunAndFix: on => { tryIt = on; }, onEffort: e => { effort = e; } });
+        request = text ?? '';
+        return text;
+      },
+      effort: () => effort, plan: true,
+      // at Thorough and Maximum the plan's test cases are run as well
+      afterApply: (_id, settings, plan) => (tryIt ? runAndFixAndReport(state, backend, settings, doc, { tests: plan?.tests, request }) : Promise.resolve()),
     });
   };
   actions.runTestFix = () => { if (state.mode === 'design' && !state.busy && committed()) void runTestAndFix(state, backend, doc); };

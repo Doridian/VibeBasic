@@ -16,11 +16,13 @@ import { RunSession } from '../run/session';
 import { messageBox98 } from '../ui98/dialogs';
 import { type ErrorToFix, type Hold, exclusive, holdDialog, runCodeConversation, settingsOrSetup } from './askDialog';
 import { liveContextTokens } from './detect';
-import { buildFixRequest, lineOperands } from './context';
+import { buildCodeRequest, buildFixRequest, lineOperands } from './context';
 import { h } from '../ui98/dom';
 import { THINKING_LABELS } from './optionsTab';
 import { effortProfile } from './effortLevels';
+import { expectText, shows, stepsText, type PlanTest } from './wizardPlan';
 import type { AiSettings } from './settings';
+import type { ChatMessage } from './types';
 
 /** How the program did when it was tried. `blocked`: it used something the trial leaves out (network, a database ...). */
 export type Trial = { kind: 'ok' } | { kind: 'error'; fix: ErrorToFix; where: string } | { kind: 'blocked'; what: string } | { kind: 'cancel' };
@@ -79,7 +81,9 @@ export function sandboxBackend(base: Backend, fs: MemoryFs): { backend: Backend;
 
 /** MsgBox gets its first button, InputBox nothing, the common dialogs Cancel; a run-time error breaks (for its values). */
 class TryHost extends InlineFormHost {
-  override messageBox(o: { buttons: number }): Promise<number> { return Promise.resolve([1, 1, 3, 6, 6, 4][o.buttons & 7] ?? 1); }
+  /** The texts of the message boxes the program showed (the test cases look for them). */
+  readonly messages: string[] = [];
+  override messageBox(o: { prompt: string; buttons: number }): Promise<number> { this.messages.push(o.prompt); return Promise.resolve([1, 1, 3, 6, 6, 4][o.buttons & 7] ?? 1); }
   override inputBox(): Promise<string> { return Promise.resolve(''); }
   override fileDialog(_o: FileDialogRequest): Promise<null> { return Promise.resolve(null); }
   override colorDialog(): Promise<null> { return Promise.resolve(null); }
@@ -94,12 +98,13 @@ const settle = async (ms: number): Promise<void> => {
   await new Promise(r => setTimeout(r, ms));
 };
 
-/** Runs `project` once in a hidden box and pokes its startup form (see the top of this file). */
-/** `onStep`: told what the try does now ("Clicking Calculate"), for the progress dialog. */
-export async function tryProgram(project: Project, base: Backend, doc: Document,
-  o: { signal?: AbortSignal; values?: readonly string[]; pauseMs?: number; onStep?: (text: string) => void } = {}): Promise<Trial> {
+/** A hidden run of a copy of the project: its session, the first error, what the sandbox refused, the MsgBox texts. */
+interface TryRun {
+  session: RunSession; box: HTMLElement; form: Project['forms'][number] | undefined; messages: string[];
+  found(): ErrorToFix | null; ended(): boolean; blocked(): string | null; dispose(): void;
+}
+function openTry(project: Project, base: Backend, doc: Document): TryRun {
   const p = structuredClone(project);
-  const pause = o.pauseMs ?? 60;
   const fs = new MemoryFs();
   fs.mkdirs(APP_PATH);
   const sandbox = sandboxBackend(base, fs);
@@ -109,7 +114,8 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
   let found: ErrorToFix | null = null;
   let ended = false;
   const items = [...p.forms, ...p.modules];
-  const session: RunSession = new RunSession(p, new TryHost(box, sandbox.backend), {
+  const host = new TryHost(box, sandbox.backend);
+  const session: RunSession = new RunSession(p, host, {
     debugPrint: () => {}, onEnded: () => { ended = true; }, appPath: APP_PATH,
     readFile: async () => { throw new Error('ENOENT'); },
     onBreak: async info => {
@@ -134,9 +140,36 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
       return 'end';
     },
   }, 'ide');
+  return {
+    session, box, messages: host.messages,
+    form: p.forms.find(f => f.name.toLowerCase() === p.startupForm.toLowerCase()) ?? p.forms[0],
+    found: () => found, ended: () => ended, blocked: () => sandbox.blocked(),
+    dispose: () => {
+      try { if (session.state !== 'ended') session.end(); } catch { /* gone */ }
+      try { (session.formHost as { dispose?: () => unknown }).dispose?.(); } catch { /* gone */ }
+      box.remove();
+    },
+  };
+}
+
+/** Clicks a control the way the user would (its button or input in the hidden box), else fires its Click event. */
+async function clickControl(t: TryRun, formName: string, c: ControlDef): Promise<void> {
+  const el = t.box.querySelector<HTMLElement>(`[data-control-id="${c.id}"]`);
+  const target = el?.querySelector<HTMLElement>('button, input') ?? el;
+  if (target) target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+  else await t.session.fire(formName, `${ref(c).replace(/\(.*$/, '')}_Click`, []).catch(() => {});
+}
+
+/** Runs `project` once in a hidden box and pokes its startup form (see the top of this file). */
+/** `onStep`: told what the try does now ("Clicking Calculate"), for the progress dialog. */
+export async function tryProgram(project: Project, base: Backend, doc: Document,
+  o: { signal?: AbortSignal; values?: readonly string[]; pauseMs?: number; onStep?: (text: string) => void } = {}): Promise<Trial> {
+  const pause = o.pauseMs ?? 60;
+  const t = openTry(project, base, doc);
+  const { session } = t;
   const result = (where: string): Trial | null => {
     if (o.signal?.aborted) return { kind: 'cancel' };
-    const what = sandbox.blocked();
+    const what = t.blocked(), found = t.found();
     if (found) return what ? { kind: 'blocked', what } : { kind: 'error', fix: found, where };
     return null;
   };
@@ -147,7 +180,7 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
     await settle(pause);
     const started = result('when the program started');
     if (started) return started;
-    const form = p.forms.find(f => f.name.toLowerCase() === p.startupForm.toLowerCase()) ?? p.forms[0];
+    const form = t.form;
     if (!form) return { kind: 'ok' };
     const boxes = form.controls.filter(c => c.type === 'TextBox');
     const buttons = form.controls.filter(c => c.type === 'CommandButton' && !CLOSING.test(`${caption(c)} ${c.name}`));
@@ -156,30 +189,117 @@ export async function tryProgram(project: Project, base: Backend, doc: Document,
       const typing = boxes.length ? `Typing ${JSON.stringify(v)} into ${boxes.length === 1 ? 'the text box' : `${boxes.length} text boxes`}` : '';
       if (typing) step(typing);
       for (const b of boxes) {
-        if (ended) return result(typed) ?? { kind: 'ok' };
+        if (t.ended()) return result(typed) ?? { kind: 'ok' };
         try { await session.immediate(`${form.name}.${ref(b)}.Text = "${v}"`); } catch { /* the form is gone */ }
         await settle(0);
         const r = result(`${typed}`);
         if (r) return r;
       }
       for (const b of buttons) {
-        if (ended) return result(typed) ?? { kind: 'ok' };
+        if (t.ended()) return result(typed) ?? { kind: 'ok' };
         step(`${typing ? `${typing}, then c` : 'C'}licking ${caption(b) || b.name}`);
-        const el = box.querySelector<HTMLElement>(`[data-control-id="${b.id}"]`);
-        const target = el?.querySelector<HTMLElement>('button, input') ?? el;
-        if (target) target.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
-        else await session.fire(form.name, `${ref(b).replace(/\(.*$/, '')}_Click`, []).catch(() => {});
+        await clickControl(t, form.name, b);
         await settle(pause);
         const r = result(`${typed}, then clicking ${caption(b) || b.name}`);
         if (r) return r;
       }
     }
     return result('') ?? { kind: 'ok' };
-  } finally {
-    try { if (session.state !== 'ended') session.end(); } catch { /* gone */ }
-    try { (session.formHost as { dispose?: () => unknown }).dispose?.(); } catch { /* gone */ }
-    box.remove();
+  } finally { t.dispose(); }
+}
+
+/** How the plan's test cases went: all passed (some may have been left out), one failed, or one stopped on an error. */
+export type TestRun =
+  | { kind: 'pass'; passed: number; skipped: string[] }
+  | { kind: 'fail'; test: PlanTest; got: string; passed: number; skipped: string[] }
+  | { kind: 'error'; test: PlanTest; fix: ErrorToFix; where: string }
+  | { kind: 'blocked'; what: string } | { kind: 'cancel' };
+
+const vbString = (s: string) => `"${s.replace(/"/g, '""')}"`;
+/** The control a test names ("txtBill", "optSize(1)") on `form`, or undefined. */
+function controlNamed(form: Project['forms'][number], name: string): ControlDef | undefined {
+  const m = /^(\w+)(?:\((\d+)\))?$/.exec(name.trim());
+  if (!m) return undefined;
+  const same = form.controls.filter(c => c.name.toLowerCase() === m[1].toLowerCase());
+  return m[2] !== undefined ? same.find(c => c.index === Number(m[2])) : same.find(c => c.index === null || c.index === undefined) ?? same[0];
+}
+/** What a control shows: a Label's Caption, a TextBox's Text, a ListBox's items (one per line). */
+async function shownBy(t: TryRun, formName: string, c: ControlDef): Promise<string> {
+  const at = `${formName}.${ref(c)}`;
+  const ask = async (e: string) => (await t.session.immediate(`? ${e}`)).replace(/\r?\n$/, '');
+  if (c.type === 'ListBox') {
+    const n = Math.min(50, Number(await ask(`${at}.ListCount`)) || 0);
+    const items: string[] = [];
+    for (let i = 0; i < n; i++) items.push(await ask(`${at}.List(${i})`));
+    return items.join('\n');
   }
+  const prop = /^(TextBox|ComboBox|RichTextBox|MaskEdBox)$/.test(c.type) ? 'Text' : /^(Label|Frame|CommandButton|CheckBox|OptionButton)$/.test(c.type) ? 'Caption' : '';
+  return ask(prop ? `${at}.${prop}` : at);
+}
+
+/** Runs each test case in a fresh hidden run of `project`; stops at the first that fails or stops on an error. */
+export async function runPlanTests(project: Project, base: Backend, doc: Document, tests: readonly PlanTest[],
+  o: { signal?: AbortSignal; pauseMs?: number; onStep?: (text: string) => void } = {}): Promise<TestRun> {
+  const pause = o.pauseMs ?? 60;
+  const skipped: string[] = [];
+  let passed = 0;
+  const step = (text: string) => { try { o.onStep?.(text); } catch { /* the dialog is gone */ } };
+  for (const [i, test] of tests.entries()) {
+    if (o.signal?.aborted) return { kind: 'cancel' };
+    step(`Test ${i + 1} of ${tests.length}: ${test.name}`);
+    const t = openTry(project, base, doc);
+    try {
+      const stopped = (where: string): TestRun | null => {
+        if (o.signal?.aborted) return { kind: 'cancel' };
+        const what = t.blocked(), found = t.found();
+        if (found) return what ? { kind: 'blocked', what } : { kind: 'error', test, fix: found, where: `in the test "${test.name}" (${where})` };
+        return null;
+      };
+      try { await t.session.start(); } catch { /* the error, if any, came through onBreak */ }
+      await settle(pause);
+      const early = stopped('when the program started');
+      if (early) return early;
+      const form = t.form;
+      if (!form) return { kind: 'pass', passed, skipped: [...skipped, ...tests.slice(i).map(x => x.name)] };
+      const names = [...test.steps.map(s => ('click' in s ? s.click : s.set)), ...test.expect.flatMap(e => ('control' in e ? [e.control] : []))];
+      const missing = names.find(n => !controlNamed(form, n));
+      if (missing) { skipped.push(`${test.name} (no control ${missing})`); continue; }
+      let gone = false;
+      for (const s of test.steps) {
+        if (t.ended()) { gone = true; break; }
+        const c = controlNamed(form, 'click' in s ? s.click : s.set)!;
+        if ('click' in s) await clickControl(t, form.name, c);
+        else {
+          const at = `${form.name}.${ref(c)}`;
+          const statement = c.type === 'CheckBox' ? `${at}.Value = ${/^(1|true|yes|on|checked)$/i.test(s.value.trim()) ? 1 : 0}`
+            : c.type === 'OptionButton' ? `${at}.Value = True` : `${at}.Text = ${vbString(s.value)}`;
+          try { await t.session.immediate(statement); } catch { /* the form is gone */ }
+        }
+        await settle(pause);
+        const r = stopped(stepsText({ ...test, steps: test.steps.slice(0, test.steps.indexOf(s) + 1) }));
+        if (r) return r;
+      }
+      const misses: string[] = [];
+      for (const e of test.expect) {
+        if ('msgbox' in e) {
+          const want = e.msgbox.trim().toLowerCase();
+          if (!t.messages.some(m => m.toLowerCase().includes(want)))
+            misses.push(t.messages.length ? `the MsgBox said ${JSON.stringify(t.messages.join(' / ').slice(0, 200))}` : 'no MsgBox came up');
+          continue;
+        }
+        const c = controlNamed(form, e.control)!;
+        let actual: string;
+        try { actual = gone || t.ended() ? '' : await shownBy(t, form.name, c); } catch { actual = ''; }
+        if (gone || t.ended()) { misses.push('the program ended before it could be checked'); break; }
+        if (!shows(actual, e.shows)) misses.push(`${e.control} shows ${JSON.stringify(actual.slice(0, 200))}`);
+      }
+      const late = stopped('while its result was read');
+      if (late) return late;
+      if (misses.length) return { kind: 'fail', test, got: misses.join('; '), passed, skipped };
+      passed++;
+    } finally { t.dispose(); }
+  }
+  return { kind: 'pass', passed, skipped };
 }
 
 export interface RunAndFixResult {
@@ -188,6 +308,8 @@ export interface RunAndFixResult {
   fixed: number;
   /** The error still there, the AI's error or what was blocked. */
   detail?: string;
+  /** The plan's test cases, when there were any: how many there were, passed at the end, were left out (no such control), or the AI said were wrong. */
+  tests?: { total: number; passed: number; skipped: number; wrong: number };
 }
 
 /** A code window over an item's code (no editor): what the fix conversation reads and changes. */
@@ -227,21 +349,48 @@ function progressDialog(doc: Document, title: string, info: string, log: readonl
   return { ...hold, step: text => { now.textContent = `Now: ${text}`; }, close: () => { clearInterval(timer); hold.close(); } };
 }
 
+/** The answer that says a test case expects the wrong thing (the fix request for a failed test offers it). */
+export const TEST_IS_WRONG = 'TEST IS WRONG';
+
+/** The fix request for a failed test case: what was done, what was expected and what showed, and the original request. */
+export function testFixPrompt(test: PlanTest, got: string, request?: string): string {
+  return [
+    'The program was tested from a fresh start, and one test case failed.',
+    `Test: ${test.name}`,
+    `Steps: ${stepsText(test)}`,
+    `Expected: ${expectText(test)}`,
+    `What happened: ${got}`,
+    ...(request ? ['', `What the program should do (the original request):\n${request}`] : []),
+    '',
+    'Fix the code so that this test passes, without breaking anything else.',
+    `If the program already does what the request asks and the test expects the wrong thing, change nothing and answer with only: ${TEST_IS_WRONG}`,
+  ].join('\n');
+}
+
 /**
- * The loop: try, fix, try again; at most `rounds` fixes. A progress dialog with Cancel shows the AI it uses, what the try does
- * now and a timed log of what happened; the AI's own waiting dialog names the error it fixes. `onEvent` gets each log line.
+ * The loop: try, fix, try again; at most `rounds` fixes. With `tests` (the AI Wizard's plan), a program that runs without
+ * errors is then checked with its test cases, and a failed one goes to the AI as well. A progress dialog with Cancel shows
+ * the AI it uses, what the try does now and a timed log of what happened; the AI's own waiting dialog names the error it
+ * fixes. `onEvent` gets each log line.
  */
 export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document,
-  o: { rounds?: number; trial?: typeof tryProgram; onEvent?: (text: string) => void } = {}): Promise<RunAndFixResult> {
+  o: { rounds?: number; trial?: typeof tryProgram; tests?: readonly PlanTest[]; request?: string; runTests?: typeof runPlanTests;
+    onEvent?: (text: string) => void } = {}): Promise<RunAndFixResult> {
   const rounds = o.rounds ?? (settings.effort ? effortProfile(settings.effort).runFixRounds : RUN_AND_FIX_ROUNDS);
   const trial = o.trial ?? tryProgram;
+  const testRun = o.runTests ?? runPlanTests;
+  let tests = [...(o.tests ?? [])];
+  const total = tests.length;
+  let wrong = 0;
   const project = ide.project;
   const before = new Map<string, string>();   // itemId -> its code before the first fix
   const itemOf = (id: string) => project.forms.find(f => f.id === id) ?? project.modules.find(m => m.id === id);
   const t0 = Date.now();
   const log: string[] = [];
   const note = (text: string) => { log.push(`${clock(Date.now() - t0)}  ${text}`); o.onEvent?.(text); };
-  const info = `AI: ${settings.model || '(no model)'}  \u00b7  Thinking: ${THINKING_LABELS[settings.thinking] ?? settings.thinking}  \u00b7  up to ${rounds} fixes`;
+  const info = `AI: ${settings.model || '(no model)'}  \u00b7  Thinking: ${THINKING_LABELS[settings.thinking] ?? settings.thinking}  \u00b7  up to ${rounds} fixes`
+    + (total ? `  \u00b7  ${total} test cases` : '');
+  const testStats = (passed: number, skipped: number) => (total ? { tests: { total, passed, skipped, wrong } } : {});
   let fixed = 0;
   try {
     for (let round = 0; ; round++) {
@@ -253,27 +402,72 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
       try { t = await trial(project, backend, doc, { signal: stop.signal, onStep: hold.step }); }
       catch (e) { hold.close(); return { outcome: 'gave up', fixed, detail: e instanceof Error ? e.message : String(e) }; }
       if (hold.cancelled() || t.kind === 'cancel' || ide.project !== project) { hold.close(); return { outcome: 'cancel', fixed }; }
-      if (t.kind === 'ok') { note('No run-time errors.'); hold.close(); return { outcome: 'ok', fixed }; }
       if (t.kind === 'blocked') { note(`Stopped: ${t.what} is not used while trying.`); hold.close(); return { outcome: 'blocked', fixed, detail: t.what }; }
-      const item = itemOf(t.fix.itemId);
-      note(errorAt(t, item?.name ?? '?'));
-      if (round >= rounds) { note(`Gave up after ${rounds} fixes.`); hold.close(); return { outcome: 'still failing', fixed, detail: describe(t) }; }
-      if (!item) { hold.close(); return { outcome: 'gave up', fixed, detail: describe(t) }; }
+      /** A failed test case to fix (when the try itself found no error). */
+      let failed: Extract<TestRun, { kind: 'fail' }> | null = null;
+      if (t.kind === 'ok') {
+        note('No run-time errors.');
+        if (!tests.length) { hold.close(); return { outcome: 'ok', fixed, ...testStats(0, 0) }; }
+        let r: TestRun;
+        try { r = await testRun(project, backend, doc, tests, { signal: stop.signal, onStep: hold.step }); }
+        catch (e) { hold.close(); return { outcome: 'gave up', fixed, detail: e instanceof Error ? e.message : String(e) }; }
+        if (hold.cancelled() || r.kind === 'cancel' || ide.project !== project) { hold.close(); return { outcome: 'cancel', fixed }; }
+        if (r.kind === 'blocked') { note(`Stopped: ${r.what} is not used while testing.`); hold.close(); return { outcome: 'blocked', fixed, detail: r.what }; }
+        if (r.kind === 'pass') {
+          for (const s of r.skipped) note(`Test left out: ${s}.`);
+          note(`${r.passed} of ${tests.length} test cases passed.`);
+          hold.close();
+          return { outcome: 'ok', fixed, ...testStats(r.passed, r.skipped.length) };
+        }
+        if (r.kind === 'error') t = { kind: 'error', fix: r.fix, where: r.where };
+        else { failed = r; note(`Test "${r.test.name}" failed: expected ${expectText(r.test)}; ${r.got}.`); }
+      }
+      if (round >= rounds) {
+        note(`Gave up after ${rounds} fixes.`); hold.close();
+        if (failed) return { outcome: 'still failing', fixed, detail: `The test "${failed.test.name}" fails: ${stepsText(failed.test)}; expected ${expectText(failed.test)}, but ${failed.got}.`, ...testStats(failed.passed, failed.skipped.length) };
+        return { outcome: 'still failing', fixed, detail: t.kind === 'error' ? describe(t) : '' };
+      }
+      let first: ChatMessage[] | null, item: ReturnType<typeof itemOf>, line: number, waitLabel: string;
+      if (failed) {
+        const test = failed.test;
+        const form = project.forms.find(f => f.name.toLowerCase() === project.startupForm.toLowerCase()) ?? project.forms[0];
+        item = form;
+        const clicked = [...test.steps].reverse().find(s => 'click' in s);
+        const proc = clicked && 'click' in clicked ? new RegExp(`^\\s*(?:Private |Public )?Sub\\s+${clicked.click.replace(/\(.*$/, '')}_Click\\b`, 'im') : null;
+        const at = proc && form ? form.code.split(/\r\n|\n|\r/).findIndex(l => proc.test(l)) : -1;
+        line = at + 1 || 1;
+        first = (() => { try { return form ? buildCodeRequest(project, form.id, line, testFixPrompt(test, failed!.got, o.request), { contextTokens: settings.contextTokens }) : null; } catch { return null; } })();
+        waitLabel = `Fix ${round + 1} of ${rounds}: asking ${settings.model || 'the AI'} about the failed test "${test.name}"...`;
+      } else {
+        const err = t as Extract<Trial, { kind: 'error' }>;
+        item = itemOf(err.fix.itemId);
+        note(errorAt(err, item?.name ?? '?'));
+        line = err.fix.error.line;
+        first = !item ? null : (() => {
+          try { return buildFixRequest(project, item.id, err.fix.error, err.fix.vars, { contextTokens: settings.contextTokens, lineValues: err.fix.lineValues }); } catch { return null; }
+        })();
+        if (first) first[first.length - 1].content += `\n\nThe error happened when the program was tried ${err.where}.`;
+        const errName = err.fix.error.compile ? 'the compile error' : `run-time error ${err.fix.error.number}`;
+        waitLabel = `Fix ${round + 1} of ${rounds}: asking ${settings.model || 'the AI'} about ${errName}${err.fix.error.procName ? ` in ${err.fix.error.procName}` : ''}...`;
+      }
+      const detail = failed ? `The test "${failed.test.name}" fails: ${failed.got}.` : describe(t as Extract<Trial, { kind: 'error' }>);
+      if (!item || !first) { hold.close(); return { outcome: 'gave up', fixed, detail }; }
       if (!before.has(item.id)) before.set(item.id, item.code);
-      const first = (() => {
-        try { return buildFixRequest(project, item.id, t.fix.error, t.fix.vars, { contextTokens: settings.contextTokens, lineValues: t.fix.lineValues }); } catch { return null; }
-      })();
-      if (!first) { hold.close(); return { outcome: 'gave up', fixed, detail: describe(t) }; }
-      first[first.length - 1].content += `\n\nThe error happened when the program was tried ${t.where}.`;
       note(`Asking ${settings.model || 'the AI'} for fix ${round + 1} of ${rounds}...`);
       hold.step(`waiting for ${settings.model || 'the AI'}`);
-      const errName = t.fix.error.compile ? 'the compile error' : `run-time error ${t.fix.error.number}`;
-      const waitLabel = `Fix ${round + 1} of ${rounds}: asking ${settings.model || 'the AI'} about ${errName}${t.fix.error.procName ? ` in ${t.fix.error.procName}` : ''}...`;
       const auto: NonNullable<Parameters<typeof runCodeConversation>[1]['auto']> = {};
-      try { await runCodeConversation({ ide, backend, settings, doc, hold }, { first, itemId: item.id, codeWin: codeOf(item, t.fix.error.line), mode: 'fix', auto, waitLabel }); }
+      try { await runCodeConversation({ ide, backend, settings, doc, hold }, { first, itemId: item.id, codeWin: codeOf(item, line), mode: 'fix', auto, waitLabel }); }
       finally { hold.close(); }
       if (auto.outcome === 'cancel') return { outcome: 'cancel', fixed };
-      if (auto.outcome !== 'applied') { note(`The AI could not fix it${auto.message ? `: ${auto.message}` : '.'}`); return { outcome: 'gave up', fixed, detail: auto.message ?? describe(t) }; }
+      if (failed && auto.outcome !== 'applied' && auto.reply && new RegExp(TEST_IS_WRONG, 'i').test(auto.reply)) {
+        // the AI says the test expects the wrong thing: it is left out, and the program is tried again
+        const test = failed.test;
+        tests = tests.filter(x => x !== test && x.name !== test.name);
+        wrong++;
+        note(`The AI says the test "${test.name}" expects the wrong thing; it is left out.`);
+        continue;
+      }
+      if (auto.outcome !== 'applied') { note(`The AI could not fix it${auto.message ? `: ${auto.message}` : '.'}`); return { outcome: 'gave up', fixed, detail: auto.message ?? detail }; }
       fixed++;
       note(`Fix ${fixed} applied to ${item.name}.`);
     }
@@ -296,13 +490,21 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
  * where the user asked for the try; the AI Wizard only speaks up about fixes and errors).
  */
 export async function runAndFixAndReport(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document,
-  o: { title?: string; always?: boolean } = {}): Promise<void> {
+  o: { title?: string; always?: boolean; tests?: readonly PlanTest[]; request?: string } = {}): Promise<void> {
   const events: string[] = [];
-  const r = await runAndFix(ide, backend, settings, doc, { onEvent: e => events.push(e) });
+  const r = await runAndFix(ide, backend, settings, doc, { onEvent: e => events.push(e), tests: o.tests, request: o.request });
   const steps = events.length ? `\n\nWhat happened:\n${events.map(e => `- ${e}`).join('\n')}` : '';
   const fixes = r.fixed === 1 ? 'one run-time error' : `${r.fixed} run-time errors`;
   const undo = r.fixed ? ' (Edit > Undo takes the fixes back)' : '';
   const say = (prompt: string, buttons: number) => messageBox98(doc, { prompt, title: o.title ?? 'AI Wizard', buttons });
+  const t = r.tests;
+  if (t && r.outcome === 'ok') {
+    // the plan's test cases ran: always say how they went
+    const left = [t.skipped ? `${t.skipped} left out because the form has no such control` : '',
+      t.wrong ? `${t.wrong} left out because the AI found ${t.wrong === 1 ? 'it' : 'them'} wrong` : ''].filter(Boolean).join(', ');
+    await say(`The program was tried and tested: ${t.passed} of ${t.total} test cases from the plan passed${left ? ` (${left})` : ''}${r.fixed ? `, after ${r.fixed === 1 ? 'one fix' : `${r.fixed} fixes`}${undo}` : ''}.${steps}`, 64);
+    return;
+  }
   if (r.outcome === 'ok' && r.fixed) await say(`The program was tried and ${fixes} fixed${undo}.${steps}`, 64);
   else if (r.outcome === 'ok' && o.always) await say(`The program was tried and ran without run-time errors. Every text box got a number, nothing and text, and every button was clicked except the ones that close the program.${steps}`, 64);
   else if (r.outcome === 'blocked' && o.always) await say(`The program was tried${r.fixed ? ` and ${fixes} fixed${undo}` : ''}, but it uses ${r.detail}, which is left out while trying, so the try stopped there.${steps}`, 48);
