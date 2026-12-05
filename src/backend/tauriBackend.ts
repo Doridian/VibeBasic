@@ -71,11 +71,17 @@ export class TauriBackend implements Backend {
     return call<Platform>('platform', {});
   }
 
-  /** The IDE is ready: the main window comes up and then the splash window (splash.rs) closes, but not before it has been seen. */
+  /**
+   * The IDE is ready: the main window comes up and then the splash window (splash.rs) closes, but not before it has been seen.
+   * The main window is focused before the splash closes: shown under the always-on-top splash it is never activated, and when
+   * the splash closes Windows gives the focus back to the app that had it, leaving the IDE behind it, only on the taskbar.
+   */
   async showMainWindow(): Promise<void> {
     const splash = await WebviewWindow.getByLabel('splash').catch(() => null);
     if (splash) await new Promise(r => setTimeout(r, Math.max(0, SPLASH_MIN_MS - performance.now())));
-    await getCurrentWindow().show();
+    const main = getCurrentWindow();
+    await main.show();
+    await main.setFocus().catch(() => {});
     await splash?.close().catch(() => {});
   }
 
