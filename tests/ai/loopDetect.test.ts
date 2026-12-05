@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { LoopWatch, findLoop } from '../../src/ai/loopDetect';
+import { COUNT_REPEATS, LoopWatch, findCountingLoop, findLoop } from '../../src/ai/loopDetect';
 import { FORM_OPS_SCHEMA, MAX_OPS, parseFormOps } from '../../src/ai/formMode';
 import { newProject } from '../../src/model/controls';
 
@@ -60,6 +60,35 @@ test('a short word repeated on and on is a loop once it runs long (seen live in 
   expect(stream(`brilliantly cleverly smartly ${'penetrating '.repeat(120)}`, 'reasoning')).not.toBeNull();
   expect(stream(`{"ops":[],"code":""} ${'STOP '.repeat(200)}`)).not.toBeNull();
   expect(stream(`No wait - client area is wider than tall? `.repeat(30), 'reasoning')).not.toBeNull();
+});
+
+test('a block with a number counting up is a loop once it runs on (seen live while planning)', () => {
+  const keys = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `"purpose heath${from + i}": "", `).join('');
+  const plan = `{"forms":[{"name":"frmMain","purpose":"The game"}],"notes":{${keys(1, 400)}`;
+  expect(findLoop(plan)).toBeNull();
+  expect(findCountingLoop(plan)).toMatchObject({ period: '"purpose heath#": "", '.length });
+  expect(findCountingLoop(plan)!.repeats).toBeGreaterThanOrEqual(COUNT_REPEATS);
+  // the stream may end inside a number, and 9 -> 10 adds a digit
+  expect(findCountingLoop(`${keys(1, 130)}"purpose heath13`)).not.toBeNull();
+  const at = stream(`{"notes":{${keys(1, 1000)}`);
+  expect(at).not.toBeNull();
+  expect(at!).toBeLessThan(keys(1, COUNT_REPEATS + 40).length);
+  // in the thinking too
+  expect(stream(Array.from({ length: 300 }, (_, i) => `Step ${i + 1}: check the score again.\n`).join(''), 'reasoning')).not.toBeNull();
+});
+
+test('no counting loop on a short count, a column of controls, or numbers that change in other ways', () => {
+  const keys = Array.from({ length: 90 }, (_, i) => `"purpose heath${i + 1}": "", `).join('');
+  expect(stream(keys)).toBeNull();
+  // 300 labels whose Top grows by 360
+  const ops = Array.from({ length: 300 }, (_, i) => `{"op":"add","type":"Label","name":"Label${i + 1}","props":{"Top":${120 + i * 360}}},`).join('');
+  expect(stream(ops)).toBeNull();
+  // the number goes up by 2, or jumps around
+  expect(stream(Array.from({ length: 300 }, (_, i) => `    Total = Total + Val(Cell${2 * i}.Text)\n`).join(''))).toBeNull();
+  expect(stream(Array.from({ length: 300 }, (_, i) => `    Data(${(i * 37) % 101}) = 0\n`).join(''))).toBeNull();
+  // an exact loop with constant numbers is still caught by the exact check, not missed
+  expect(findCountingLoop(OBSERVED.repeat(200))).toBeNull();
+  expect(findLoop(OBSERVED.repeat(200))).not.toBeNull();
 });
 
 test('a watch checks only every ~500 new characters and stays flagged', () => {
