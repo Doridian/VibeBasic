@@ -81,7 +81,15 @@ fn sql_err(e: &rusqlite::Error) -> String {
   if let rusqlite::Error::SqliteFailure(f, _) = e {
     match f.code {
       ErrorCode::ConstraintViolation => {
-        let n = if low.contains("unique") || low.contains("primary key") { 3022 } else if low.contains("not null") { 3314 } else { 3317 };
+        let n = if low.contains("unique") || low.contains("primary key") {
+          3022
+        } else if low.contains("not null") {
+          3314
+        } else if low.contains("foreign key") {
+          3201 // a related record is required (or still refers to this one)
+        } else {
+          3317
+        };
         return err(n, &msg);
       }
       ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => return err(3260, &msg),
@@ -390,6 +398,10 @@ mod tests {
     assert!(dbs.execute(id, "INSERT INTO People (Name) VALUES (?)", &[json!("Ann")]).unwrap_err().starts_with("3022|"));
     assert!(dbs.execute(id, "INSERT INTO People (Age) VALUES (?)", &[json!(1)]).unwrap_err().starts_with("3314|"));
     assert!(dbs.query(id, "SELEKT", &[]).unwrap_err().starts_with("3075|"));
+    // a foreign key violation is 3201
+    dbs.execute(id, "PRAGMA foreign_keys = ON", &[]).unwrap();
+    dbs.execute(id, "CREATE TABLE Pets (Id INTEGER PRIMARY KEY, Owner INTEGER REFERENCES People (Id))", &[]).unwrap();
+    assert!(dbs.execute(id, "INSERT INTO Pets (Owner) VALUES (?)", &[json!(999)]).unwrap_err().starts_with("3201|"));
 
     // the data is in the file
     dbs.reset();

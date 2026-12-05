@@ -80,6 +80,7 @@ const ERROR_TEXTS: Record<number, string> = {
   3159: 'Not a valid bookmark.',
   3164: 'Field cannot be updated.',
   3167: 'Record is deleted.',
+  3201: 'You cannot add or change a record because a related record is required.',
   3265: 'Item not found in this collection.',
   3314: 'The field cannot contain a Null value.',
   3420: 'Object invalid or no longer set.',

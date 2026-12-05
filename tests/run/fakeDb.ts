@@ -15,7 +15,7 @@ const { DatabaseSync } = node.getBuiltinModule('node:sqlite') as { DatabaseSync:
 function vbErr(e: unknown): Error {
   const m = e instanceof Error ? e.message : String(e);
   const l = m.toLowerCase();
-  const n = l.includes('unique') ? 3022 : l.includes('not null') ? 3314 : l.includes('no such table') ? 3078
+  const n = l.includes('unique') ? 3022 : l.includes('not null') ? 3314 : l.includes('foreign key') ? 3201 : l.includes('no such table') ? 3078
     : l.includes('no such column') ? 3061 : l.includes('syntax') ? 3075 : 3146;
   return new Error(`${n}|${m}`);
 }
