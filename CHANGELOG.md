@@ -4,6 +4,11 @@ All notable changes to VibeBasic. Format follows Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+- **AI power in Ask AI**: choose how hard the AI thinks and how long it may answer, for one request at a time. Thinking offers Server default, None, Minimal, Low, Medium, High and Extra high; Output budget offers 4K to 256K tokens and **Max for this model**. Both start as in Tools > Options > AI, and the next Ask AI starts from the last choice. A line below says what the choice costs: less thinking is faster but makes more mistakes on hard tasks, more thinking is slower and needs a larger budget. A server that does not take a level gets the nearest one it does.
+- The output budgets follow the model's real limit. Each Ask AI reads the context size from the server (vLLM `max_model_len`, or `context_length`), so a model started with 524,000 tokens offers every preset below that and Max at 524,000; the prompt is taken off what the answer may use. A new limit (the server restarted with another one) is saved at once, without Test Connection.
+- Thinking levels **None** and **Minimal**, also in Tools > Options > AI.
+
 ## [0.16.0] - 2026-12-02
 
 **IntelliSense**, as in VB6 and written for people learning to program: lists of members, constants and types, Parameter Info and Quick Info, each with a one-line explanation. Plus the VB6 constants VibeBasic lacked, a VB Enterprise Edition Controls project type, Select All in Project > Components, and text in bigger fonts that is no longer cut off.
