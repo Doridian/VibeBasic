@@ -16,6 +16,7 @@
         "title": "VibeBasic",
         "width": 1024,
         "height": 768,
+        "center": true,
         "visible": false,
         "resizable": true,
         "fullscreen": false,

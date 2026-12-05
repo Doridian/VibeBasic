@@ -23,7 +23,13 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     .background_color(tauri::webview::Color(255, 255, 255, 255))
     .on_page_load(|w, p| {
       if p.event() == tauri::webview::PageLoadEvent::Finished {
-        let _ = w.show();
+        // On a cold start (WebView2's first run after an install) this page can finish after the IDE is already up, and
+        // the IDE's close may not have taken while it loaded: never show it over the IDE, where it stayed until SAFETY_CLOSE.
+        if main_is_up(&w.app_handle()) {
+          let _ = w.close();
+        } else {
+          let _ = w.show();
+        }
       }
     })
     .build()?;
@@ -35,4 +41,8 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
   });
   Ok(())
+}
+
+fn main_is_up<R: Runtime>(app: &AppHandle<R>) -> bool {
+  app.get_webview_window("main").and_then(|m| m.is_visible().ok()).unwrap_or(false)
 }
