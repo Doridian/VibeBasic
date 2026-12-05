@@ -103,7 +103,8 @@ test('the AI log records an ok and an error exchange with tokens, and shows them
   const b = fakeBackend(async (...a: any[]) => {
     a[5].onDelta('reasoning', 'thinking hard');
     a[5].onUsage({ promptTokens: 1234, completionTokens: 56 });
-    if (b.aiChat.mock.calls.length > 1) throw new Error(AI_CUT_OFF);
+    // cut off once the answer has started (cut off while only thinking, it would go on from the thinking)
+    if (b.aiChat.mock.calls.length > 1) { a[5].onDelta('content', 'Private Sub'); throw new Error(AI_CUT_OFF); }
     a[5].onDelta('content', GOOD);
     return GOOD;
   });

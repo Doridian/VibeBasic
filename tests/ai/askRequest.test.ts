@@ -212,7 +212,7 @@ test('an output budget larger than the server context is lowered to fit after th
   expect(sent).toBeGreaterThan(1024);
 });
 
-test('an observed length finish wins over a later timeout and never retries', async () => {
+test('an observed length finish wins over a later timeout: no transport retry, only the request that goes on from the thinking', async () => {
   const b = fakeBackend({ model: 'length-before-timeout' }, async (...a: any[]) => {
     a[5].onDelta('reasoning', 'Partial private reasoning');
     a[5].onResponse({ finishReason: 'length', requestId: 'server-length', httpStatus: 200 });
@@ -222,7 +222,9 @@ test('an observed length finish wins over a later timeout and never retries', as
   await enterPrompt('x');
   await vi.waitFor(() => expect(text()).toContain('Output token limit reached'));
   click('OK'); await p;
-  expect(b.aiChat).toHaveBeenCalledTimes(1);
+  // cut off while only thinking: once more from the end of the thinking, then the error
+  expect(b.aiChat).toHaveBeenCalledTimes(2);
+  expect(b.aiChat.mock.calls[1][3].at(-1).content).toContain('Partial private reasoning');
 });
 
 test('AI power in the Ask AI dialog overrides Thinking and Output budget for that request only', async () => {

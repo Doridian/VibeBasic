@@ -1,10 +1,12 @@
-export type AiErrorKind = 'output_limit' | 'empty_answer' | 'tool_calls' | 'interrupted' | 'cancelled' | 'http' | 'timeout' | 'connection_refused' | 'connection' | 'unknown';
+export type AiErrorKind = 'output_limit' | 'empty_answer' | 'thinking_budget' | 'loop' | 'tool_calls' | 'interrupted' | 'cancelled' | 'http' | 'timeout' | 'connection_refused' | 'connection' | 'unknown';
 
 /** Classify stable transport prefixes before inspecting any provider supplied error text. */
 export function classifyAiError(message: string): AiErrorKind {
   if (/^The AI server (?:answered \d{3}\b|refused the request \(\d{3}\))/.test(message)) return 'http';
   if (/^Output token limit reached|^The AI answer was cut off/.test(message)) return 'output_limit';
   if (/^The AI server (?:returned reasoning without a final answer|returned no final answer|sent an answer .*reply had no text)/.test(message)) return 'empty_answer';
+  if (/^(?:Thought|The AI thought) past (?:the|its) thinking budget/.test(message)) return 'thinking_budget';
+  if (/^The (?:thinking|answer) kept repeating the same text|^The AI (?:repeated itself|got stuck repeating itself)/.test(message)) return 'loop';
   if (/^The AI server requested tool calls/.test(message)) return 'tool_calls';
   if (/^The AI response (?:was interrupted|ended before completion|was incomplete)/.test(message)) return 'interrupted';
   if (/^cancelled$/i.test(message)) return 'cancelled';

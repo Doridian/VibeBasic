@@ -648,6 +648,15 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
  * not the whole answer again. A layout fix used to resend every op and all the code (live 2026-12-05: four rounds of ~17,600
  * characters each, mostly the same 14,000 characters of code, 311 of 418 seconds of the request).
  */
+/**
+ * A parsed answer written back in the answer format: `{"ops":[...],"code":"..."}` with only the fields that are set. After
+ * changes-only rounds it is the whole answer so far in one piece, for a compacted conversation.
+ */
+export function formOpsText(parsed: Ok): string {
+  const ops = parsed.ops.map(op => Object.fromEntries(Object.entries(op).filter(([, v]) => v !== null && v !== undefined)));
+  return JSON.stringify({ ops, ...(parsed.codeText?.trim() ? { code: parsed.codeText } : {}) });
+}
+
 export const FORM_CHANGES_ONLY = 'Answer in the same JSON format with only the changes to your last answer: the ops that fix it (they are applied after '
   + 'your earlier ops) and, in "code", only the procedures you change, each complete. Leave out "code" when the code stays the same, '
   + 'and never repeat an op or a procedure that does not change.';

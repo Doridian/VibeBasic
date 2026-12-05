@@ -20,7 +20,7 @@ import { fitText, layoutProblems, snapNearMisses } from './layoutCheck';
 import { LoopWatch } from './loopDetect';
 import { addAiLogEntry, newAiRequestId, describeRequest, finishAiLogEntry, type AiLogEntry, type AiLogMode } from './aiLog';
 import { isProse, questionMode, showAnswer } from './answerDialog';
-import { FORM_CHANGES_ONLY, FORM_RESPONSE_FORMAT, FORM_STRUCTURED_OUTPUTS, NOT_UNDERSTOOD, applyFormOpsToClone, describeOps, formOpsToCommand, growForOverflow, joinFormOps, parseFormOps, resendsWholeAnswer, type ParsedFormOps } from './formMode';
+import { FORM_CHANGES_ONLY, FORM_RESPONSE_FORMAT, FORM_STRUCTURED_OUTPUTS, NOT_UNDERSTOOD, applyFormOpsToClone, describeOps, formOpsToCommand, growForOverflow, formOpsText, joinFormOps, parseFormOps, resendsWholeAnswer, type ParsedFormOps } from './formMode';
 import { type PreviewResult, showCodePreview, showFormPreview } from './previewDialogs';
 import { type AiSettings, loadAiSettings } from './settings';
 import { AI_CUT_OFF, AI_EMPTY_ANSWER, type AiChatOptions, type AiUsage, type AiResponseMetadata } from './sse';
@@ -79,6 +79,35 @@ const WRAP_UP_SEPARATOR = '--- Wrap up: a short, complete answer ---';
 /** The same wrap-up, automatic, when a request ended with thinking and no answer (the label, and the line in the streamed text). */
 export const NO_ANSWER_LABEL = 'The AI thought but gave no answer; asking for a short, complete answer...';
 const NO_ANSWER_SEPARATOR = '--- No answer after the thinking: a short, complete answer ---';
+/** The same, when a request thought past its thinking budget (or the output budget) without answering. */
+export const THOUGHT_LONG_LABEL = 'The AI thought for long without answering; asking it to answer from where its thinking ended...';
+const THOUGHT_LONG_SEPARATOR = '--- Thinking budget used up: answering from where the thinking ended ---';
+/**
+ * The most a request may think before it is stopped, in tokens, by Thinking level (unsent levels: the server default). Live
+ * 2026-12-05: a fix round at xhigh thought 496,631 tokens in 17 minutes, round and round, and never answered; the good
+ * answers of that run thought 20-80k.
+ */
+export const THINKING_BUDGETS: Readonly<Record<string, number>> = { none: 4000, minimal: 6000, low: 16000, medium: 32000, high: 56000, xhigh: 96000 };
+export const DEFAULT_THINKING_BUDGET = 64000;
+/** Characters per token, to count the thinking as it streams (2.17 MB of that run's thinking was 496,631 tokens). */
+export const CHARS_PER_TOKEN = 4;
+/** The thinking budget of a request: by level, and at most 3/4 of its output cap, so that it stops before the server cuts it off. */
+export function thinkingBudget(level: string | undefined, maxTokens: number | undefined): number {
+  const byLevel = (level !== undefined && THINKING_BUDGETS[level]) || DEFAULT_THINKING_BUDGET;
+  return maxTokens ? Math.min(byLevel, Math.max(1000, Math.floor(maxTokens * 0.75))) : byLevel;
+}
+/** How much of the end of the thinking goes back with the request to answer from there. */
+export const THINKING_KEEP = 6000;
+export const CONTINUE_THINKING = 'You have already thought about this for a long time, and you were stopped before you answered. The end of your '
+  + 'thinking is below. Do not start over or go through it again: take the best conclusion it reached, decide, and give your '
+  + 'complete answer now, in exactly the format asked for.';
+/** The conversation for the request after a thinking budget was used up: the end of the thinking, and the request to answer from there. */
+export function continueMessages(messages: ChatMessage[], reasoning: string): ChatMessage[] {
+  const text = reasoning.trim();
+  if (!text) return [...messages, { role: 'user', content: WRAP_UP_NOW }];
+  const tail = text.length > THINKING_KEEP ? `[...]\n${text.slice(-THINKING_KEEP)}` : text;
+  return [...messages, { role: 'user', content: `${CONTINUE_THINKING}\n\nThe end of your thinking:\n"""\n${tail}\n"""` }];
+}
 /** The request after Wrap up while the AI was still thinking (no answer text yet). */
 export const WRAP_UP_NOW = 'Stop deliberating and answer now: give your best complete answer at once, as short as it can be, in exactly the format asked for.';
 /** The request after Wrap up once the answer had started (it follows the unfinished answer). */
@@ -421,6 +450,41 @@ export function trimConversation(messages: ChatMessage[], max = MAX_CONVERSATION
   return out;
 }
 
+/**
+ * The rounds' history (everything after the first question) longer than this, in characters, is compacted before the next
+ * round: the server keeps no prompt cache, so every round sent all the rounds before it again (live 2026-12-05).
+ */
+export const COMPACT_AT_CHARS = 24000;
+/** "Earlier rounds" note: at most this many lines, each at most COMPACT_LINE characters. */
+const COMPACT_LINES = 12, COMPACT_LINE = 160;
+const short = (line: string) => (line.length > COMPACT_LINE ? `${line.slice(0, COMPACT_LINE - 3)}...` : line);
+/** What one earlier request of the rounds asked for, in short lines: the problems of a complaint, else its first line. */
+const askedIn = (m: ChatMessage): string[] => {
+  if (m.role !== 'user') return [];
+  const text = contentText(m.content);
+  if (text.startsWith('Your answer has these problems:')) return text.split('\n').filter(l => l.startsWith('- ')).map(l => short(`fixed: ${l.slice(2).trim()}`));
+  if (text.startsWith('Before I use your answer')) return ['reviewed it against the request'];
+  const w = wishOf(m);
+  return w ? [short(`asked: ${w}`)] : [];
+};
+/**
+ * The conversation for the next round with `request`. While the rounds' history is short (and `force` is not set), as it is
+ * (trimmed to `max`). Longer, it is compacted: the system message and the first question, then `whole` (the whole answer so
+ * far, in its format) as the one answer, and the request with a short note of what the earlier rounds fixed and asked.
+ */
+export function compactRounds(convo: ChatMessage[], request: ChatMessage, whole: string, max: number, force = false): ChatMessage[] {
+  const firstAt = convo.findIndex(m => m.role !== 'system');
+  if (firstAt < 0) return trimConversation([...convo, request], max);
+  const head = convo.slice(0, firstAt + 1), history = convo.slice(firstAt + 1);
+  const historyChars = history.reduce((n, m) => n + contentChars(m.content), 0) + contentChars(request.content);
+  if (history.length < 2 || (!force && (history.length < 3 || historyChars <= COMPACT_AT_CHARS))) return trimConversation([...convo, request], max);
+  const earlier = [...new Set(history.flatMap(askedIn))];
+  const lines = earlier.length > COMPACT_LINES ? [...earlier.slice(0, COMPACT_LINES - 1), `and ${earlier.length - COMPACT_LINES + 1} more`] : earlier;
+  const note = lines.length ? `(Earlier rounds, left out to keep this short; your answer above already has their results: ${lines.join('; ')}.)\n\n` : '';
+  const asked: ChatMessage = note && typeof request.content === 'string' ? { ...request, content: `${note}${request.content}` } : request;
+  return trimConversation([...head, { role: 'assistant', content: whole }, asked], max);
+}
+
 /** "baseUrl|model" of servers whose structured output failed in this session: their later requests go without it. */
 const noStructuredOutput = new Set<string>();
 /** An HTTP 400/422 about the structured output field (the server does not support it, or not this schema). */
@@ -456,6 +520,9 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 /** Internal error of a request stopped because its answer (or thinking) repeated itself. */
 const AI_LOOPED = 'The AI repeated itself.';
 const isLoop = (e: unknown): boolean => e instanceof Error && e.message === AI_LOOPED;
+/** A request stopped at its thinking budget, with no answer yet (also what the user sees when the request after it does the same). */
+export const AI_OVERTHOUGHT = 'The AI thought past its thinking budget without answering, also after it was asked to answer from where its thinking ended. Choose a lower Thinking level, or ask for less at a time.';
+const isOverthought = (e: unknown): boolean => e instanceof Error && e.message === AI_OVERTHOUGHT;
 /** The label of the waiting dialog during the retry after a loop, and the line in the streamed text before it. */
 export const LOOP_RETRY_LABEL = 'The AI repeated itself; trying again...';
 const LOOP_SEPARATOR = '--- The AI repeated itself; trying again ---';
@@ -522,7 +589,9 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
    * Check-and-fix rounds and review corrections that answer with only the changes (form mode): `ask` is appended to the
    * complaint and replaces the review's last line, and `analyse` reads the reply as changes to the answer it fixes.
    */
-  changesOnly?: { ask: string; analyse: (text: string, previous: A) => Understood<A> } }
+  changesOnly?: { ask: string; analyse: (text: string, previous: A) => Understood<A>;
+    /** The whole answer so far in the answer format (the changes joined in), for a compacted conversation. */
+    whole: (a: A) => string } }
 
 /**
  * The shared flow: send `first`, check the answer (check-and-fix and review rounds as the Effort says), show the preview, and on Change... send the conversation
@@ -540,6 +609,9 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   const effort = settings.thinking === 'server' ? undefined : settings.thinking;
   const profile = effortProfile(settings.effort);
   const budget = conversationBudget(settings.contextTokens, settings.maxTokens);
+  /** The whole answer so far, for a compacted conversation: joined and written out after changes-only rounds, else the latest answer. */
+  const wholeOf = (a: A | null, convo: ChatMessage[]): string =>
+    (a && co.changesOnly ? co.changesOnly.whole(a) : contentText([...convo].reverse().find(m => m.role === 'assistant')?.content ?? ''));
   /** What the waiting dialogs show about the server (one HTTP ping per server and minute). */
   const waitInfo: WaitInfo = { baseUrl: settings.baseUrl, maxTokens: settings.maxTokens,
     ping: () => pingOnce(`${settings.baseUrl.trim()}|${settings.model.trim()}`, () => backend.aiListModels(settings.baseUrl, settings.apiKey)) };
@@ -551,7 +623,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   const imageWarnings = new Set<string>();
 
   /** One request to the server, logged. `partial` gets the answer text that streamed in, also when the request fails. */
-  const attempt = async (messages: ChatMessage[], level: string | undefined, x: AiChatOptions, mode: AiLogMode, partial: { content: string }): Promise<string> => {
+  const attempt = async (messages: ChatMessage[], level: string | undefined, x: AiChatOptions, mode: AiLogMode, partial: { content: string; reasoning?: string }): Promise<string> => {
     const requestId = newAiRequestId();
     let response: AiResponseMetadata = {};
     const entry = addAiLogEntry({
@@ -567,8 +639,12 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     const t0 = Date.now();
     let reasoning = '', usage: AiUsage | undefined;
     partial.content = '';
+    partial.reasoning = '';
     // an answer or thinking that repeats itself is stopped at once, like Cancel
     const watch = new LoopWatch();
+    // and so is thinking past the budget before any answer
+    const budget = thinkingBudget(level, x.maxTokens);
+    let overthought = false;
     const inner = new AbortController();
     const relay = () => inner.abort();
     if (x.signal?.aborted) inner.abort(); else x.signal?.addEventListener('abort', relay, { once: true });
@@ -578,13 +654,15 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
         signal: inner.signal,
         onResponse: m => { const length = response.finishReason === 'length'; response = { ...response, ...Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)) }; if (length) response.finishReason = 'length'; x.onResponse?.(m); },
         onDelta: (k, t) => {
-          if (k === 'content') partial.content += t; else reasoning += t;
+          if (k === 'content') partial.content += t; else { reasoning += t; partial.reasoning = reasoning; }
           x.onDelta?.(k, t);
           if (!watch.looped && watch.add(k, t)) inner.abort();
+          else if (k !== 'content' && !overthought && !partial.content && reasoning.length > budget * CHARS_PER_TOKEN) { overthought = true; inner.abort(); }
         },
         onUsage: u => { usage = u; x.onUsage?.(u); },
       });
       if (watch.looped) throw new Error(AI_LOOPED);
+      if (overthought) throw new Error(AI_OVERTHOUGHT);
       if (response.finishReason === 'length') throw new Error(AI_CUT_OFF);
       if (!text.trim() || thinkingOnly(text) !== null) throw new Error(AI_EMPTY_ANSWER);
       finishAiLogEntry(entry, { status: 'ok', reply: text, reasoning, usage, ms: Date.now() - t0, ...response, serverRequestId: response.requestId }, secret);
@@ -593,13 +671,15 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       const limited = !x.signal?.aborted && response.finishReason === 'length';
       const message = limited ? AI_CUT_OFF : e instanceof Error ? e.message : String(e);
       const looped = !limited && watch.looped !== null && !x.signal?.aborted;
-      const cancelled = !looped && (x.signal?.aborted || message === 'cancelled');
+      const over = !limited && !looped && overthought && !x.signal?.aborted;
+      const cancelled = !looped && !over && (x.signal?.aborted || message === 'cancelled');
       finishAiLogEntry(entry, {
         ...response, serverRequestId: response.requestId,
         status: looped ? 'loop' : cancelled ? 'cancelled' : 'error', reply: partial.content, reasoning, usage, ms: Date.now() - t0,
-        error: looped ? `The ${watch.looped === 'reasoning' ? 'thinking' : 'answer'} kept repeating the same text; stopped.` : cancelled ? undefined : message,
+        error: looped ? `The ${watch.looped === 'reasoning' ? 'thinking' : 'answer'} kept repeating the same text; stopped.`
+          : over ? `Thought past the thinking budget (about ${budget.toLocaleString('en-US')} tokens) without answering; stopped.` : cancelled ? undefined : message,
       }, secret);
-      throw limited ? new Error(AI_CUT_OFF) : looped ? new Error(AI_LOOPED) : e;
+      throw limited ? new Error(AI_CUT_OFF) : looped ? new Error(AI_LOOPED) : over ? new Error(AI_OVERTHOUGHT) : e;
     } finally { x.signal?.removeEventListener('abort', relay); }
   };
 
@@ -614,7 +694,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     const relayStop = () => stop.abort();
     for (const sig of [outer.signal, ui.wrapUp]) { if (sig?.aborted) stop.abort(); else sig?.addEventListener('abort', relayStop, { once: true }); }
     let o: AiChatOptions = { ...outer, signal: stop.signal };
-    const partial = { content: '' };
+    const partial: { content: string; reasoning?: string } = { content: '' };
     /** The request; after a loop, with the nudge appended. */
     let current = all;
     let attempts = 0;
@@ -741,11 +821,15 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       // wrap-up request itself runs to its end: only Cancel stops it.
       // A request that ended with thinking only gets the same wrap-up, once, instead of the error (live 2026-12-05: the retry
       // after a loop thought for 23,348 tokens and stopped without an answer, and the whole request was lost).
-      const noAnswer = !ui.wrapUp?.aborted && classifyAiError(e instanceof Error ? e.message : String(e)) === 'empty_answer';
-      if (outer.signal?.aborted || !(ui.wrapUp?.aborted || noAnswer)) throw e;
-      if (!ui.quiet) log.separator(noAnswer ? NO_ANSWER_SEPARATOR : WRAP_UP_SEPARATOR);
-      ui.setLabel(noAnswer ? NO_ANSWER_LABEL : WRAP_UP_LABEL);
-      current = wrapUpMessages(current, partial.content);
+      // A request that thought past its thinking budget (or was cut off at the output budget while still thinking) goes on
+      // from the end of its thinking, once, instead of starting over or giving up.
+      const kind = classifyAiError(e instanceof Error ? e.message : String(e));
+      const longThought = !ui.wrapUp?.aborted && (isOverthought(e) || (kind === 'output_limit' && !partial.content.trim() && !!partial.reasoning?.trim()));
+      const noAnswer = !ui.wrapUp?.aborted && !longThought && kind === 'empty_answer';
+      if (outer.signal?.aborted || !(ui.wrapUp?.aborted || noAnswer || longThought)) throw e;
+      if (!ui.quiet) log.separator(longThought ? THOUGHT_LONG_SEPARATOR : noAnswer ? NO_ANSWER_SEPARATOR : WRAP_UP_SEPARATOR);
+      ui.setLabel(longThought ? THOUGHT_LONG_LABEL : noAnswer ? NO_ANSWER_LABEL : WRAP_UP_LABEL);
+      current = longThought ? continueMessages(current, partial.reasoning ?? '') : wrapUpMessages(current, partial.content);
       level = 'low';
       attempts = 0;
       o = outer;
@@ -809,7 +893,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       if (!complaint) break;
       // Layout problems come with a picture of the proposal.
       const picture = got.result?.problems.length && co.complaintPicture && picturesOn(settings) ? await co.complaintPicture(got.result) : null;
-      const asked = trimConversation([...convo, { role: 'user', content: complaint }], budget);
+      const asked = compactRounds(convo, { role: 'user', content: complaint }, wholeOf(got.result, convo), budget);
       const followUp: ChatMessage[] = picture ? withPicture(asked, picture, '\nThis is how your proposal looks; fix the listed layout problems.') : asked;
       log.separator();
       const label = rounds > 1 ? `Checking and fixing (round ${r} of ${rounds})...` : 'Checking and fixing...';
@@ -833,7 +917,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       let reviewed = false, corrected = 0;
       for (let r = 1; r <= profile.reviewRounds; r++) {
         const request = co.changesOnly ? [...REVIEW_REQUEST.split('\n').slice(0, -1), `Otherwise answer with the corrections. ${co.changesOnly.ask}`].join('\n') : REVIEW_REQUEST;
-        const text = trimConversation([...convo, { role: 'user', content: request }], budget);
+        const text = compactRounds(convo, { role: 'user', content: request }, wholeOf(got.result, convo), budget);
         // form mode at Thorough and Maximum: the model sees the form it proposed
         const picture = profile.pictureReview && co.reviewPicture && got.result && picturesOn(settings) ? await co.reviewPicture(got.result) : null;
         const asked = picture ? withPicture(text, picture, '\nThis is how your proposal looks; check the layout too: nothing overlaps or is cut off, and it looks as asked.') : text;
@@ -889,7 +973,8 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     if (out === 'cancel') return false;
     if (out === 'ok') { await apply(shown.result!); return true; }
     // Change...: a new answer to the whole conversation.
-    next = await round(trimConversation([...shown.messages, changeRequest(out.change)], budget), true, 'change');
+    // after changes-only rounds the history holds pieces: the change starts from the whole answer
+    next = await round(compactRounds(shown.messages, changeRequest(out.change), wholeOf(shown.result, shown.messages), budget, !!co.changesOnly), true, 'change');
   }
 }
 
@@ -1050,7 +1135,7 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
     }, { mode: 'form', structured: { responseFormat: FORM_RESPONSE_FORMAT, structuredOutputs: FORM_STRUCTURED_OUTPUTS },
       complaintPicture: !s.request || s.request.formPicture ? a => (a.layout && a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
       reviewPicture: !s.request || s.request.formPicture ? a => (a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
-      changesOnly: { ask: FORM_CHANGES_ONLY, analyse: analyseChanges } });
+      changesOnly: { ask: FORM_CHANGES_ONLY, analyse: analyseChanges, whole: a => formOpsText(a.parsed) } });
 }
 
 /** CommandButtons the ops add whose Click procedure is missing, and buttons and menu items whose Click procedure has no
