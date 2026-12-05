@@ -5,7 +5,7 @@ import type { AiUsage } from './sse';
 import type { ChatMessage } from './types';
 import { classifyAiError, type AiErrorKind } from './errors';
 
-export type AiLogMode = 'code' | 'form' | 'fix' | 'change' | 'retry' | 'review' | 'plan' | 'test';
+export type AiLogMode = 'code' | 'form' | 'fix' | 'change' | 'retry' | 'review' | 'plan' | 'test' | 'wrapup';
 export type AiLogStatus = 'ok' | 'cancelled' | 'error' | 'not understood' | 'loop';
 export interface AiLogEntry {
   time: Date; mode: AiLogMode; model: string; seconds: number; status: AiLogStatus;

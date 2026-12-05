@@ -68,7 +68,28 @@ type Waited = { kind: 'reply'; text: string; metrics: string } | { kind: 'error'
  * Cancel closes it and aborts the request (`signal`); a reply arriving afterwards is discarded.
  * A reply carries the measurement line (token counts from the server, and the time taken).
  */
-type Start = (o: AiChatOptions, ui: { setLabel(text: string): void }) => Promise<string>;
+type Start = (o: AiChatOptions, ui: StartUi) => Promise<string>;
+/** `wrapUp`: aborted when the user pressed Wrap up (the request in flight stops and a short, complete answer is asked for). */
+interface StartUi { setLabel(text: string): void; wrapUp?: AbortSignal;
+  /** One of Best of N's other answers: it streams nowhere, so it marks nothing in the streamed text. */ quiet?: boolean }
+/** The waiting dialog's label once Wrap up was pressed, and the line in the streamed text before the new answer. */
+export const WRAP_UP_LABEL = 'Wrapping up: asking for a short, complete answer...';
+const WRAP_UP_SEPARATOR = '--- Wrap up: a short, complete answer ---';
+/** The request after Wrap up while the AI was still thinking (no answer text yet). */
+export const WRAP_UP_NOW = 'Stop deliberating and answer now: give your best complete answer at once, as short as it can be, in exactly the format asked for.';
+/** The request after Wrap up once the answer had started (it follows the unfinished answer). */
+export const WRAP_UP_ANSWER = 'That answer was taking too long and is not finished. Write the complete answer again now, as short as it can be: '
+  + 'in exactly the same format, only what the request needs, no empty, repeated or numbered filler items.';
+/** How much of the unfinished answer goes back to the AI with the wrap-up request. */
+export const WRAP_UP_KEEP = 8000;
+
+/** The conversation for the wrap-up request: the unfinished answer (its start, when long) and the request to finish briefly. */
+export function wrapUpMessages(messages: ChatMessage[], unfinished: string): ChatMessage[] {
+  const text = stripThinking(unfinished).trim();
+  if (!text) return [...messages, { role: 'user', content: WRAP_UP_NOW }];
+  const kept = text.length > WRAP_UP_KEEP ? `${text.slice(0, WRAP_UP_KEEP)}\n[... the rest of the unfinished answer is left out ...]` : text;
+  return [...messages, { role: 'assistant', content: kept }, { role: 'user', content: WRAP_UP_ANSWER }];
+}
 async function waitForReply(doc: Document, model: string, start: Start, log: StreamLog, label = `Waiting for ${model}...`, hold?: Hold | null, info?: WaitInfo): Promise<Waited> {
   const block = h('div', { style: 'position:absolute;top:1px;bottom:1px;left:0;width:40px;background:#000080' });
   const bar = h('div', { class: 'ai-progress', style: 'position:relative;height:16px;margin-top:8px;overflow:hidden;box-shadow:inset -1px -1px #fff,inset 1px 1px #808080' }, block);
@@ -102,16 +123,20 @@ async function waitForReply(doc: Document, model: string, start: Start, log: Str
     block.style.left = `${pos}px`;
   }, 40);
   const ctrl = new AbortController();
+  const wrapUp = new AbortController();
   let usage: AiUsage | undefined;
   let request: Promise<string>;
   try {
     request = start({ signal: ctrl.signal, onDelta: (kind, text) => { anim.setPhase(kind === 'content' ? 'writing' : 'thinking'); log.add(kind, text); stats.add(kind, Date.now()); },
       onUsage: u => { usage = u; stats.usage = u; } },
-      { setLabel: t => { labelEl.textContent = t; } });
+      { setLabel: t => { labelEl.textContent = t; }, wrapUp: wrapUp.signal });
   }
   catch (e) { request = Promise.reject(e); }
   const answered = request.then<Waited, Waited>(text => ({ kind: 'reply', text, metrics: formatMetrics(usage, Date.now() - t0) }), e => ({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
-  const cancelled = showDialog98(doc, { title: TITLE, content, buttons: [{ label: 'Cancel', value: 'cancel', cancel: true }], resizable: true, placeKey: 'ai-wait' })
+  // Wrap up: the request in flight stops and a short, complete answer is asked for, in this same dialog (once per dialog).
+  // Cancel stays the focused button, so Enter cancels as before and never wraps up by accident.
+  const wrapButton = { label: 'Wrap up', value: 'wrapup', action: (b: HTMLButtonElement) => { b.disabled = true; (b.nextElementSibling as HTMLElement | null)?.focus(); wrapUp.abort(); } };
+  const cancelled = showDialog98(doc, { title: TITLE, content, buttons: [wrapButton, { label: 'Cancel', value: 'cancel', cancel: true, default: true }], resizable: true, placeKey: 'ai-wait' })
     .then<Waited>(() => ({ kind: 'cancel' }));
   hold?.close();   // this dialog is up now: the one that covered the time before it goes
   try {
@@ -561,8 +586,13 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
    * Follow-up rounds (the check-and-fix retry, Change...) think 'low' with "Fast follow-up rounds", unless the Effort is
    * Thorough or Maximum; Server default stays unsent. `free`: without the structured output (a review may answer "OK").
    */
-  const send = (all: ChatMessage[], followUp: boolean, mode: AiLogMode, free = false): Start => async (o, ui) => {
-    const level = effort && followUp && settings.fastFollowUp === true && profile.fastFollowUp ? 'low' : effort;
+  const send = (all: ChatMessage[], followUp: boolean, mode: AiLogMode, free = false): Start => async (outer, ui) => {
+    let level = effort && followUp && settings.fastFollowUp === true && profile.fastFollowUp ? 'low' : effort;
+    // Wrap up stops the request in flight as Cancel would, but only this one: `o` carries a signal that both abort
+    const stop = new AbortController();
+    const relayStop = () => stop.abort();
+    for (const sig of [outer.signal, ui.wrapUp]) { if (sig?.aborted) stop.abort(); else sig?.addEventListener('abort', relayStop, { once: true }); }
+    let o: AiChatOptions = { ...outer, signal: stop.signal };
     const partial = { content: '' };
     /** The request; after a loop, with the nudge appended. */
     let current = all;
@@ -656,18 +686,34 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
         return once('retry');
       }
     };
-    try { return await retried(mode); }
+    const full = async (): Promise<string> => {
+      try { return await retried(mode); }
+      catch (e) {
+        // A loop: once more with a nudge and mild penalties, without picture and structured output; a second loop gives up.
+        if (o.signal?.aborted || !isLoop(e)) throw e;
+        log.separator(LOOP_SEPARATOR);
+        ui.setLabel(LOOP_RETRY_LABEL);
+        current = [...all, { role: 'user', content: LOOP_NUDGE }];
+        afterLoop = true;
+        if (settings.serverKind && !noPenalties.has(server)) penalties = { presencePenalty: LOOP_PENALTY };
+        try { return await retried('retry'); }
+        catch (e2) { throw !o.signal?.aborted && isLoop(e2) ? new Error(AI_STUCK) : e2; }
+      }
+    };
+    try { return await full(); }
     catch (e) {
-      // A loop: once more with a nudge and mild penalties, without picture and structured output; a second loop gives up.
-      if (o.signal?.aborted || !isLoop(e)) throw e;
-      log.separator(LOOP_SEPARATOR);
-      ui.setLabel(LOOP_RETRY_LABEL);
-      current = [...all, { role: 'user', content: LOOP_NUDGE }];
-      afterLoop = true;
-      if (settings.serverKind && !noPenalties.has(server)) penalties = { presencePenalty: LOOP_PENALTY };
-      try { return await retried('retry'); }
-      catch (e2) { throw !o.signal?.aborted && isLoop(e2) ? new Error(AI_STUCK) : e2; }
+      // Wrap up (not Cancel): the unfinished answer goes back with the request to finish it briefly, thinking low. The
+      // wrap-up request itself runs to its end: only Cancel stops it.
+      if (outer.signal?.aborted || !ui.wrapUp?.aborted) throw e;
+      if (!ui.quiet) log.separator(WRAP_UP_SEPARATOR);
+      ui.setLabel(WRAP_UP_LABEL);
+      current = wrapUpMessages(current, partial.content);
+      level = 'low';
+      attempts = 0;
+      o = outer;
+      return await retried('wrapup');
     }
+    finally { for (const sig of [outer.signal, ui.wrapUp]) sig?.removeEventListener('abort', relayStop); }
   };
 
   /**
@@ -678,7 +724,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   const sendBest = (all: ChatMessage[], mode: AiLogMode, n: number, told: (note: string) => void): Start => async (o, ui) => {
     const quiet = { ...o, onDelta: () => {}, onUsage: () => {} };
     const settled = await Promise.allSettled(Array.from({ length: n }, (_, i) =>
-      send(all, false, mode)(i === 0 ? o : quiet, i === 0 ? ui : { setLabel: () => {} })));
+      send(all, false, mode)(i === 0 ? o : quiet, i === 0 ? ui : { setLabel: () => {}, wrapUp: ui.wrapUp, quiet: true })));
     if (o.signal?.aborted) throw new Error('cancelled');
     const texts = settled.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []));
     if (!texts.length) throw (settled[0] as PromiseRejectedResult).reason;

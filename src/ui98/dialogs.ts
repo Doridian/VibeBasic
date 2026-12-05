@@ -9,6 +9,8 @@ export interface DialogButton {
   /** Pressed by Escape and by the title bar close box. Without any, Escape does nothing and the close box is disabled. */
   cancel?: boolean;
   disabled?: boolean;
+  /** Runs when the button is pressed, and the dialog stays open (it gets the button, to disable or relabel it). */
+  action?: (button: HTMLButtonElement) => void;
 }
 
 export interface DialogOptions {
@@ -59,12 +61,13 @@ export function showDialog98(doc: Document, o: DialogOptions): Promise<string> {
     // `dlg98-abort`: the owner of the dialog is gone (the run session ended); closes it as if cancelled.
     const abort = () => finish((cancelBtn ?? o.buttons.find(b => !b.disabled))?.value ?? '');
     for (const b of o.buttons) {
-      buttonEls.set(b, h('button', {
+      const el: HTMLButtonElement = h('button', {
         type: 'button',
         class: b.default ? 'default' : '',
         disabled: !!b.disabled,
-        onclick: () => finish(b.value),
-      }, b.label));
+        onclick: () => { if (b.action) b.action(el); else finish(b.value); },
+      }, b.label);
+      buttonEls.set(b, el);
     }
 
     const title = createTitleBar(o.title, {
