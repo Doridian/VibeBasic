@@ -15,6 +15,8 @@ import { def, intArg } from './util';
 
 def('Str', 1, 1, a => {
   const v = plain(a[0]);
+  // a Boolean is written as a word, as CStr does, not as -1 or 0 (VB6 and VBA: Str(True) is "True"; issue #13)
+  if (typeof v === 'boolean') return v ? 'True' : 'False';
   return printNumber(v instanceof VBDecimal ? v : toNumber(v));
 });
 

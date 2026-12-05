@@ -741,6 +741,22 @@ function intInRange(v: VBValue, lo: number, hi: number): number {
   return n;
 }
 
+/**
+ * A hex or octal string converted to a Long (CLng, or assigned to a Long variable), or undefined for any other text. VB6
+ * converts a string to a Long with VarI4FromStr, which reads `&H`/`&O` digits at the target's own size: up to &HFFFFFFFF,
+ * wrapping past &H7FFFFFFF. So CLng("&HFFFF") is 65535, while the literal &HFFFF (an Integer) and CInt("&HFFFF") are -1
+ * (issue #13). Past 32 bits it is an overflow.
+ */
+function longFromText(text: string): number | undefined {
+  const m = /^&([HhOo])([0-9A-Fa-f]+)&?$/.exec(text.trim());
+  if (!m) return undefined;
+  const hex = m[1].toLowerCase() === 'h';
+  if (!(hex ? /^[0-9A-Fa-f]+$/ : /^[0-7]+$/).test(m[2])) return undefined;
+  const v = parseInt(m[2], hex ? 16 : 8);
+  if (v > 0xFFFFFFFF) throw new VBRuntimeError(6);
+  return v >= 0x80000000 ? v - 0x100000000 : v;
+}
+
 /** Convert `v` for assignment to a variable of type `t` (error 6 overflow, 13 mismatch, 94 Null). */
 export function coerce(v: VBValue, t: VBTypeName): VBValue {
   if (typeof t === 'object') {
@@ -754,7 +770,7 @@ export function coerce(v: VBValue, t: VBTypeName): VBValue {
     case 'Variant': return v;
     case 'Object': return coerceObject(v, 'Object');
     case 'Integer': return intInRange(v, -32768, 32767);
-    case 'Long': return intInRange(v, -2147483648, 2147483647);
+    case 'Long': return typeof v === 'string' ? longFromText(v) ?? intInRange(v, -2147483648, 2147483647) : intInRange(v, -2147483648, 2147483647);
     case 'Byte': return intInRange(v, 0, 255);
     case 'Single': return toSingle(finite(v));
     case 'Double': return finite(v);

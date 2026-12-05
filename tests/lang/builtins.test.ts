@@ -151,7 +151,9 @@ test('Str', () => {
   expect(call('Str', 0)).toBe(' 0');
   expect(call('Str', 1.25)).toBe(' 1.25');
   expect(call('Str', -0.5)).toBe('-.5');
-  expect(call('Str', true)).toBe('-1');
+  // a Boolean as a word, like CStr (issue #13)
+  expect(call('Str', true)).toBe('True');
+  expect(call('Str', false)).toBe('False');
 });
 
 test('C-conversions', () => {
@@ -162,6 +164,17 @@ test('C-conversions', () => {
   expect(() => call('CInt', Null)).toThrow(err(94));
   expect(call('CLng', 2147483647)).toBe(2147483647);
   expect(() => call('CLng', 2147483648)).toThrow(err(6));
+  // a hex or octal string is read at the Long's own 32 bits (VarI4FromStr), not as an Integer literal (issue #13)
+  expect(call('CLng', '&HFFFF')).toBe(65535);
+  expect(call('CLng', ' &h8000 ')).toBe(32768);
+  expect(call('CLng', '&HFFFFFFFF')).toBe(-1);
+  expect(call('CLng', '&H7FFFFFFF')).toBe(2147483647);
+  expect(call('CLng', '&HFFFF&')).toBe(65535);
+  expect(call('CLng', '&O177777')).toBe(65535);
+  expect(() => call('CLng', '&H100000000')).toThrow(err(6));
+  // an Integer still wraps at 16 bits, and a number in a string is unchanged
+  expect(call('CInt', '&HFFFF')).toBe(-1);
+  expect(call('CLng', '65535')).toBe(65535);
   expect(call('CDbl', '1.5')).toBe(1.5);
   expect(call('CSng', 1.5)).toBe(1.5);
   expect(call('CByte', 255)).toBe(255);
