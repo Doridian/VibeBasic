@@ -18,7 +18,7 @@ test('the Toolbox follows Project > Components; unchecking a component in use is
   const ide = new IdeState();
   const host = document.createElement('div');
   document.body.appendChild(host);
-  createToolbox(host, ide, () => {});
+  createToolbox(host, ide);
   const tools = () => [...host.querySelectorAll<HTMLElement>('.tbx98-btn')].map(b => b.dataset.tool);
   expect(tools()).toHaveLength(20);
   expect(tools()).not.toContain('SSTab');

@@ -6,7 +6,6 @@ import { newMdiForm } from '../model/mdi';
 import type { ModuleDef } from '../model/types';
 import { h } from '../ui98/dom';
 import { messageBox98 } from '../ui98/dialogs';
-import { popupMenu } from '../ui98/popup';
 import { openCodeWindow } from './codeWindow';
 import { openDesigner, type DesignerEnv } from './designer';
 import { OPTION_EXPLICIT, type IdeState } from './ideState';
@@ -119,16 +118,7 @@ export function createProjectExplorer(host: HTMLElement, ide: IdeState, env?: De
     if (id) {
       r.addEventListener('mousedown', () => select(id));
       r.addEventListener('dblclick', () => (kind === 'form' ? viewObject(id) : viewCode(id)));
-      r.addEventListener('contextmenu', e => {
-        e.preventDefault();
-        select(id);
-        const name = [...ide.project.forms, ...ide.project.modules].find(i => i.id === id)?.name ?? '';
-        popupMenu(doc, e.clientX, e.clientY, [
-          { label: 'View Code', action: () => viewCode(id) },
-          { label: 'View Object', action: () => viewObject(id) },
-          { label: `Remove ${name}`, action: () => removeItem(ide, id) },
-        ]);
-      });
+      // a right-click selects the row too (the mousedown above); its menu is in contextMenus.ts
     }
     return r;
   }

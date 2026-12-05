@@ -11,6 +11,8 @@ export interface MenuItem {
   checked?: () => boolean;
   submenu?: MenuItem[];
   separator?: boolean;
+  /** Names the command (the IDE uses its action name), so a context menu can show the same item. */
+  id?: string;
 }
 
 export interface MenuDef { label: string; items: MenuItem[] }

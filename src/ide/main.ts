@@ -17,6 +17,7 @@ import { getCodeWindow, openCodeWindow, registerCodeActions, type CodeEnv } from
 import { openDesigner, registerDesignerActions } from './designer';
 import { createPropertiesWindow, type PropertiesWindow } from './properties';
 import { attachToolboxWindow, createToolbox, type ToolboxLayout } from './toolbox';
+import { attachContextMenus } from './contextMenus';
 import { createProjectExplorer, registerProjectActions, type ProjectExplorer } from './projectExplorer';
 import { showComponents, showProjectProperties } from './projectDialogs';
 import { showOptions } from './optionsDialog';
@@ -184,7 +185,7 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
 
   const toolbar = createToolbar(layout.toolbarHost, buildToolbarItems(actions, state));
   const readouts = createReadouts(layout.toolbarHost, state);
-  createToolbox(layout.toolboxHost, state, () => actions.components?.());
+  createToolbox(layout.toolboxHost, state);
   const tbxPane = layout.panes.toolbox.el;
   const toolboxWin = attachToolboxWindow({
     pane: tbxPane, bar: tbxPane.querySelector(':scope > .title-bar')!, grid: layout.toolboxHost.querySelector('.tbx98-grid')!,
@@ -194,6 +195,11 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   explorer = createProjectExplorer(layout.projectHost, state, env);
   propsWin = createPropertiesWindow(layout.propertiesHost, state, { backend });
   bindShortcuts(menus, window);
+  // VB6's right-click menus instead of the WebView's (Toolbox, Project Explorer, designer, code window)
+  attachContextMenus(doc, {
+    menus, state, actions, hidePane: n => layout.setPaneVisible(n, false),
+    toolbox: { isDocked: () => toolboxWin.getLayout().docked, setDocked: d => toolboxWin.setLayout({ docked: d }, true) },
+  });
 
   refresh = () => { menubar.refresh(); toolbar.refresh(); readouts.refresh(); };
   const updateTitle = () => fc.updateTitle();

@@ -3,7 +3,6 @@ import { CONTROL_TYPES } from '../model/controls';
 import { mdiAllows } from '../model/mdi';
 import type { ControlType } from '../model/types';
 import { h } from '../ui98/dom';
-import { popupMenu } from '../ui98/popup';
 import { placeControlCentered } from './designer';
 import type { IdeState } from './ideState';
 import { TOOLBOX_ICONS } from './icons/toolboxIcons';
@@ -150,8 +149,8 @@ export function attachToolboxWindow(o: ToolboxWindowOptions): ToolboxWindow {
 
 /** Tool buttons in a grid that reflows to the toolbox width (2..6 columns) and scrolls when too tall. Selecting a tool sets ide.currentTool (Pointer resets).
  *  The buttons are the intrinsic controls plus those of the project's checked components; they follow Project > Components.
- *  A right-click offers "Components..." (`onComponents`). */
-export function createToolbox(host: HTMLElement, ide: IdeState, onComponents?: () => void): { refresh(): void; buttons: Map<string, HTMLElement> } {
+ *  Its right-click menu (Components..., Dockable, Hide) is in contextMenus.ts. */
+export function createToolbox(host: HTMLElement, ide: IdeState): { refresh(): void; buttons: Map<string, HTMLElement> } {
   const buttons = new Map<string, HTMLElement>();
   const grid = h('div', { class: 'tbx98-grid' });
   const make = (tool: ControlType | 'Pointer'): HTMLElement => {
@@ -174,11 +173,6 @@ export function createToolbox(host: HTMLElement, ide: IdeState, onComponents?: (
   };
   rebuild();
   host.appendChild(grid);
-  grid.addEventListener('contextmenu', e => {
-    e.preventDefault();
-    if (ide.mode !== 'design' || !onComponents) return;
-    popupMenu(grid.ownerDocument, e.clientX, e.clientY, [{ label: 'Components...', action: onComponents }]);
-  });
   // on an MDI form only the controls it may hold (VB6 greys out the others)
   const mdiForm = () => { const v = ide.activeView; return v.kind === 'designer' && !!ide.project.forms.find(f => f.id === v.formId)?.mdi; };
   const refresh = () => {

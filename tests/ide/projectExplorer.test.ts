@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, test, vi } from 'vitest';
 import { IdeState } from '../../src/ide/ideState';
-import { addForm, addModule, createProjectExplorer, removeItem } from '../../src/ide/projectExplorer';
+import { addForm, addModule, createProjectExplorer, registerProjectActions, removeItem } from '../../src/ide/projectExplorer';
+import { attachContextMenus } from '../../src/ide/contextMenus';
+import { buildMenus, type IdeActions } from '../../src/ide/menus';
 import { createPropertiesWindow } from '../../src/ide/properties';
 import { showProjectProperties } from '../../src/ide/projectDialogs';
 import { showOptions } from '../../src/ide/optionsDialog';
@@ -83,15 +85,20 @@ test('tree labels, folders, toggle and refresh', () => {
 });
 
 test('selecting a row selects the form; context menu removes it', () => {
+  const actions: IdeActions = {};
+  registerProjectActions(ide, actions, { mdiHost: host });
+  const detach = attachContextMenus(document, { menus: buildMenus(actions, ide), state: ide, actions });
+  host.classList.add('ide98-project');
   createProjectExplorer(host, ide);
   addForm(ide);
   const row = host.querySelector<HTMLElement>('.pe98-form[data-id]')!;
   row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   expect(ide.selection?.formId).toBe(ide.project.forms[0].id);
-  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
-  const items = [...document.querySelectorAll('.pe98-menu .menu98-label')].map(i => i.textContent);
-  expect(items).toEqual(['View Code', 'View Object', 'Remove Form1']);
-  (document.querySelectorAll('.pe98-menu .menu98-item')[2] as HTMLElement).click();
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+  const items = [...document.querySelectorAll('.popup98-menu > .menu98-item')].map(i => i.classList.contains('sep') ? '-' : i.querySelector('.menu98-label')!.textContent);
+  expect(items).toEqual(['View Code', 'View Object', 'Properties', '-', 'Add', '-', 'Remove Form1', '-', 'Hide']);
+  [...document.querySelectorAll<HTMLElement>('.popup98-menu > .menu98-item')].find(i => i.textContent?.includes('Remove Form1'))!.click();
+  detach();
   expect(ide.project.forms.map(f => f.name)).toEqual(['Form2']);
   expect(labels()).toContain('Form2 (Form2)');
 });

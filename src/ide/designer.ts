@@ -423,6 +423,7 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
 
   stage.addEventListener('pointerdown', ev => {
     const e = ev as PointerEvent;
+    if (e.button === 2) { rightDown(e); return; }
     if (e.button !== 0) return;
     win.activate();   // preventDefault below suppresses the mousedown that normally raises the window
     if (ide.mode !== 'design' || cancel) return;
@@ -467,6 +468,22 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
     else if (ids[ids.length - 1] !== hit) select([...ids.filter(i => i !== hit), hit]);
     if (!ide.controlsLocked) startMove(e, form, hit);
   });
+
+  // Right button: selects the control under the pointer (a selected one keeps the selection, so the menu acts on all of
+  // them), or the form; the context menu (contextMenus.ts) then follows the selection, as in VB6.
+  function rightDown(e: PointerEvent): void {
+    win.activate();
+    if (ide.mode !== 'design' || cancel) return;
+    const form = getForm();
+    if (!form || (e.target as Element).closest?.('.vb-menubar, .vb-menudrop')) return;
+    stage.focus({ preventScroll: true });
+    activate();
+    if ((e.target as Element).closest?.('[data-handle]')) return;   // a handle belongs to a selected control
+    const p = toTwips(e);
+    const hit = hitTest(form, p.x, p.y);
+    if (!hit) select([]);
+    else if (!selectedIds().includes(hit)) select([hit]);
+  }
 
   stage.addEventListener('dblclick', ev => {
     const form = getForm();

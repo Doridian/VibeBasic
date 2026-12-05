@@ -65,6 +65,7 @@ export function buildMenus(ide: IdeActions, state?: IdeState, o: { breakOnError?
   const mk = (label: string | (() => string), name: IdeActionName, shortcut?: string, pred?: () => boolean, extra: Partial<MenuItem> = {}): MenuItem => ({
     get label() { return typeof label === 'function' ? label() : label; },
     shortcut,
+    id: name,
     action: () => ide[name]?.(),
     enabled: () => !!ide[name] && (pred ? pred() : true),
     ...extra,

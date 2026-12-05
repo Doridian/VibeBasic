@@ -16,7 +16,6 @@ import type { ControlType, FormDef, Project } from '../model/types';
 import { compileErrorBox } from '../ui98/dialogs';
 import { createCombo, type Combo } from '../ui98/combo';
 import { h } from '../ui98/dom';
-import { popupMenu, type PopupItem } from '../ui98/popup';
 import { createMdiWindow, type MdiWindow } from '../ui98/mdiWindow';
 import { openDesigner } from './designer';
 import type { IdeState } from './ideState';
@@ -579,18 +578,13 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     view.dispatch({ effects: kept.filter(n => n <= view.state.doc.lines).map(n => bpEffect.of({ toggle: view.state.doc.line(n).from })) });
     saved(ide).delete(itemId);
   }
-  // Right-click: Cut / Copy / Paste / Select All (+ Ask AI... in design mode); Copy and Select All only in run mode.
-  const copy = () => editCopy(view), cut = () => editCut(view), paste = () => editPaste(view);
-  const selectAll = () => editSelectAll(view);
+  // Right-click: the caret goes to the clicked spot unless that lies in the selection (Cut / Copy keep it), so Toggle
+  // Breakpoint and Quick Watch act on the clicked line. The menu itself is the IDE's (contextMenus.ts).
   editorEl.addEventListener('contextmenu', e => {
-    e.preventDefault();
-    const askAi = envs.get(ide)?.actions?.askAi;
-    const items: PopupItem[] = ide.mode !== 'run'
-      ? [{ label: 'Cut', action: () => { void cut(); } }, { label: 'Copy', action: () => { void copy(); } },
-        { label: 'Paste', action: () => { void paste(); } }, { label: 'Select All', action: selectAll },
-        ...(askAi && ide.mode === 'design' ? [{ separator: true } as const, { label: 'Ask AI...', action: () => askAi() }] : [])]
-      : [{ label: 'Copy', action: () => { void copy(); } }, { label: 'Select All', action: selectAll }];
-    popupMenu(editorEl.ownerDocument, e.clientX, e.clientY, items);
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    const sel = view.state.selection.main;
+    if (pos !== null && (pos < sel.from || pos > sel.to)) view.dispatch({ selection: { anchor: pos } });
+    view.focus();
   });
 
   // ---- window / model sync -----------------------------------------------------------------------------------------
@@ -721,9 +715,9 @@ export function registerCodeActions(ide: IdeState, actions: IdeActions, env: Cod
     if (objectName && eventName) w.gotoProcedure(objectName, eventName);
     else (w as CodeWindow & { view: EditorView }).view.focus();
   };
-  actions.viewObject = () => {
+  actions.viewObject = (itemId?: string) => {
     const v = ide.activeView;
-    const id = v.kind === 'code' ? v.itemId : v.kind === 'designer' ? v.formId : null;
+    const id = itemId ?? (v.kind === 'code' ? v.itemId : v.kind === 'designer' ? v.formId : null);
     if (id && ide.project.forms.some(f => f.id === id)) openDesigner(ide, id, env);
   };
   const viewOf = (): EditorView | null => {

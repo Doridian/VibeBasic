@@ -268,23 +268,15 @@ test('Mod-i in the editor opens Ask AI (not selectParentSyntax)', () => {
   expect(ev.defaultPrevented).toBe(true);
 });
 
-test('right-click menu items per mode', async () => {
-  const askAi = vi.fn();
-  registerCodeActions(ide, { askAi } as unknown as IdeActions, { mdiHost: host, actions: { askAi } as unknown as IdeActions });
-  const labels = () => [...document.querySelectorAll('.menu98 .menu98-item')].map(e => e.classList.contains('sep') ? '-' : e.textContent);
-  const menu = () => { document.querySelectorAll('.menu98').forEach(m => m.remove()); view.dom.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); return labels(); };
-  expect(menu()).toEqual(['Cut', 'Copy', 'Paste', 'Select All', '-', 'Ask AI...']);
-  // Select All + Cut work on the editor
-  set('abc');
-  (document.querySelectorAll('.menu98 .menu98-item')[3] as HTMLElement).click();
-  expect(view.state.selection.main.to - view.state.selection.main.from).toBe(3);
-  menu();
-  (document.querySelector('.menu98 .menu98-item') as HTMLElement).click();
-  await vi.waitFor(() => expect(cw.getSource()).toBe(''));
-  ide.setMode('run');
-  expect(menu()).toEqual(['Copy', 'Select All']);
-  ide.setMode('break');   // Edit and Continue: the code can be edited, Ask AI... is for design mode
-  expect(menu()).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
+test('a right-click inside the selection keeps it; the menu is left to the IDE (contextMenus.ts)', () => {
+  set('abc def');
+  view.dispatch({ selection: { anchor: 0, head: 7 } });
+  const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 });
+  view.contentDOM.dispatchEvent(ev);
+  expect(ev.defaultPrevented).toBe(false);
+  expect(document.querySelector('.menu98')).toBeNull();
+  expect(view.state.selection.main.from).toBe(0);
+  expect(view.state.selection.main.to).toBe(7);
 });
 
 test('a breakpoint follows its line when a line is inserted above it', () => {
