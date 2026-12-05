@@ -3,6 +3,17 @@ import { DbSession } from '../../src/run/data/dbSession';
 import { RecordsetObject } from '../../src/run/data/recordset';
 import { FakeDb } from './fakeDb';
 
+// SQLite 3.54 disallows adding a column named rowid with ALTER TABLE.
+// Rebuild the table as a migration would, keeping its physical IDs and adding a shadow column.
+const shadowRowid = `
+  BEGIN;
+  ALTER TABLE T RENAME TO previous_T;
+  CREATE TABLE T (Name, rowid INTEGER DEFAULT 2);
+  INSERT INTO T (_rowid_, Name) SELECT rowid, Name FROM previous_T;
+  DROP TABLE previous_T;
+  COMMIT;
+`;
+
 async function open(setup: string, source: string, db = new FakeDb()) {
   const sqlite = db.db('test.db');
   sqlite.exec(setup);
@@ -59,7 +70,7 @@ test('a newly created temp table cannot redirect writes from an open main-table 
 test.each(['Update', 'Delete', 'AddNew', 'default AddNew'])('stale rowid rejects %s after another connection shadows the name', async operation => {
   const { rs, sqlite } = await open("CREATE TABLE T (Name); INSERT INTO T VALUES ('neighbor'), ('selected')",
     'SELECT Name FROM T WHERE rowid = 2', new FakeDb({ separate: true }));
-  sqlite.exec('ALTER TABLE T ADD COLUMN rowid INTEGER DEFAULT 2');
+  sqlite.exec(shadowRowid);
   const names = () => sqlite.prepare('SELECT Name FROM T ORDER BY _rowid_').all();
   if (operation === 'default AddNew') await rs.startAddNew();
   const write = operation === 'Delete' ? rs.remove() : operation === 'default AddNew' ? rs.saveEdit()
@@ -85,7 +96,7 @@ test('a schema change between an update and its refetch preserves the returned r
   const query = db.dbQuery.bind(db);
   db.dbQuery = async (id, sql, params) => {
     const result = await query(id, sql, params);
-    if (sql.startsWith('UPDATE ')) sqlite.exec('ALTER TABLE T ADD COLUMN rowid INTEGER DEFAULT 2');
+    if (sql.startsWith('UPDATE ')) sqlite.exec(shadowRowid);
     return result;
   };
   await rs.callMethod('Update', ['Name', 'edited']);
