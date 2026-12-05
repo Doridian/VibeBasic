@@ -31,6 +31,7 @@ import { showRequestDialog, requestInstructions, type AskRequest } from './reque
 import { stripThinking } from './clean';
 import { effortProfile, isReviewOk, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
 import { buildPlanRequest, parsePlan, withPlan, type WizardPlan } from './wizardPlan';
+import { pingOnce, statsPanel, StreamStats, type WaitInfo } from './waitStats';
 
 const VB_EXCLAMATION = 48;
 const TITLE = 'VibeBasic';
@@ -67,7 +68,7 @@ type Waited = { kind: 'reply'; text: string; metrics: string } | { kind: 'error'
  * A reply carries the measurement line (token counts from the server, and the time taken).
  */
 type Start = (o: AiChatOptions, ui: { setLabel(text: string): void }) => Promise<string>;
-async function waitForReply(doc: Document, model: string, start: Start, log: StreamLog, label = `Waiting for ${model}...`, hold?: Hold | null): Promise<Waited> {
+async function waitForReply(doc: Document, model: string, start: Start, log: StreamLog, label = `Waiting for ${model}...`, hold?: Hold | null, info?: WaitInfo): Promise<Waited> {
   const block = h('div', { style: 'position:absolute;top:1px;bottom:1px;left:0;width:40px;background:#000080' });
   const bar = h('div', { class: 'ai-progress', style: 'position:relative;height:16px;margin-top:8px;overflow:hidden;box-shadow:inset -1px -1px #fff,inset 1px 1px #808080' }, block);
   const box = h('div', {
@@ -77,23 +78,34 @@ async function waitForReply(doc: Document, model: string, start: Start, log: Str
       + 'box-shadow:inset -1px -1px #fff,inset 1px 1px #808080,inset -2px -2px #dfdfdf,inset 2px 2px #000',
   });
   const anim = createAiAnimation(doc);
+  anim.el.style.margin = '0';
+  const t0 = Date.now();
+  // live numbers beside the animation (waitStats.ts): phase, time, speed, tokens, budget, server and ping
+  const stats = new StreamStats(t0);
+  const panel = statsPanel();
+  let ping: number | null | undefined;
+  void info?.ping?.().then(ms => { ping = ms; }, () => {});
+  const refresh = () => panel.update(stats.lines(Date.now(), info, ping));
+  refresh();
   const labelEl = h('div', { class: 'ai-wait-label' }, label);
+  const top = h('div', { style: 'display:flex;gap:8px;align-items:flex-start;margin-bottom:8px' }, panel.el, anim.el);
   // the box takes the room the dialog gets when it is made bigger (it keeps its place and size for the next request)
-  const content = h('div', { style: 'min-width:420px;display:flex;flex-direction:column' }, anim.el, labelEl, bar, box);
+  const content = h('div', { style: 'min-width:520px;display:flex;flex-direction:column' }, top, labelEl, bar, box);
   log.attach(box);
-  let pos = 0, dir = 1;
+  let pos = 0, dir = 1, ticks = 0;
   const timer = setInterval(() => {
+    if (++ticks % 6 === 0) refresh();
     const max = Math.max(0, bar.clientWidth - 40);
     pos += dir * 6;
     if (pos >= max) { pos = max; dir = -1; } else if (pos <= 0) { pos = 0; dir = 1; }
     block.style.left = `${pos}px`;
   }, 40);
   const ctrl = new AbortController();
-  const t0 = Date.now();
   let usage: AiUsage | undefined;
   let request: Promise<string>;
   try {
-    request = start({ signal: ctrl.signal, onDelta: (kind, text) => { anim.setPhase(kind === 'content' ? 'writing' : 'thinking'); log.add(kind, text); }, onUsage: u => { usage = u; } },
+    request = start({ signal: ctrl.signal, onDelta: (kind, text) => { anim.setPhase(kind === 'content' ? 'writing' : 'thinking'); log.add(kind, text); stats.add(kind, Date.now()); },
+      onUsage: u => { usage = u; stats.usage = u; } },
       { setLabel: t => { labelEl.textContent = t; } });
   }
   catch (e) { request = Promise.reject(e); }
@@ -481,6 +493,9 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   const effort = settings.thinking === 'server' ? undefined : settings.thinking;
   const profile = effortProfile(settings.effort);
   const budget = conversationBudget(settings.contextTokens, settings.maxTokens);
+  /** What the waiting dialogs show about the server (one HTTP ping per server and minute). */
+  const waitInfo: WaitInfo = { baseUrl: settings.baseUrl, maxTokens: settings.maxTokens,
+    ping: () => pingOnce(`${settings.baseUrl.trim()}|${settings.model.trim()}`, () => backend.aiListModels(settings.baseUrl, settings.apiKey)) };
   const log = new StreamLog();
   const server = `${settings.baseUrl.trim()}|${settings.model.trim()}`;
   const secret = settings.apiKey;
@@ -678,7 +693,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     let bestOf: string | null = null;
     const res = await waitForReply(doc, settings.model,
       many ? sendBest(messages, mode, profile.candidates, note => { bestOf = note; }) : send(messages, later, mode), log,
-      many ? `Writing ${profile.candidates} answers at once with ${settings.model}...` : later ? undefined : co.waitLabel, s.hold);
+      many ? `Writing ${profile.candidates} answers at once with ${settings.model}...` : later ? undefined : co.waitLabel, s.hold, waitInfo);
     if (res.kind !== 'reply') return res;
     if (ide.project !== project) return { kind: 'cancel' };   // a different project was opened meanwhile
     let reply = res.text, metrics = res.metrics;
@@ -708,7 +723,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       const followUp: ChatMessage[] = picture ? withPicture(asked, picture, '\nThis is how your proposal looks; fix the listed layout problems.') : asked;
       log.separator();
       const label = rounds > 1 ? `Checking and fixing (round ${r} of ${rounds})...` : 'Checking and fixing...';
-      const again = await waitForReply(doc, settings.model, send(followUp, true, 'retry'), log, label);
+      const again = await waitForReply(doc, settings.model, send(followUp, true, 'retry'), log, label, null, waitInfo);
       // A cancelled check round keeps the best answer (its problems are listed in the preview), as an error does.
       if (ide.project !== project || (again.kind === 'cancel' && !got.result)) return { kind: 'cancel' };
       if (again.kind !== 'reply') break;
@@ -733,7 +748,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
         const asked = picture ? withPicture(text, picture, '\nThis is how your proposal looks; check the layout too: nothing overlaps or is cut off, and it looks as asked.') : text;
         log.separator();
         const label = profile.reviewRounds > 1 ? `Reviewing the answer (round ${r} of ${profile.reviewRounds})...` : 'Reviewing the answer...';
-        const look = await waitForReply(doc, settings.model, send(asked, true, 'review', true), log, label);
+        const look = await waitForReply(doc, settings.model, send(asked, true, 'review', true), log, label, null, waitInfo);
         if (ide.project !== project) return { kind: 'cancel' };
         if (look.kind !== 'reply') break;   // cancelled or failed: the answer as it was
         reviewed = true;
