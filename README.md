@@ -32,7 +32,7 @@ Like the project? All support helps. Thank you in advance!
   - Serial ports: MSComm, for an Arduino or a 3D printer over USB.
   - Databases: Data, ADO Data, DataGrid, DataList and DataCombo, on SQLite files.
   - Sheridan 3D controls and Microsoft Agent, with characters of its own.
-- **AI assistant:** works with any OpenAI-compatible server, such as Ollama, LM Studio or vLLM:
+- **AI assistant:** works with any OpenAI-compatible server: local ones such as Ollama, LM Studio or vLLM, or cloud services such as DeepSeek, OpenRouter or OpenAI:
   - **AI Wizard** builds a whole program from your description.
   - **Ask AI** (Ctrl+I) writes code or lays out controls, and suggests a fix when the program stops on an error.
   - **Run, Test and Fix with AI** tries your program and fixes run-time errors.
@@ -97,6 +97,19 @@ APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)"
 1. Open **Tools > Options > AI**.
 2. Enter the server's base URL, such as `http://<host>:11434/v1` for Ollama or `http://<host>:8000/v1` for vLLM. Or press **Search LAN...** to find servers on this computer, your network or Tailscale.
 3. Press **Test Connection**. It picks the model and finds out whether it can see pictures.
+
+### Cloud AI services
+
+Any service with an OpenAI-compatible API works too. Enter its base URL and your API key, then press Test Connection:
+
+| Service | Base URL |
+|---|---|
+| DeepSeek | `https://api.deepseek.com/v1` |
+| OpenRouter (Claude, Gemini, DeepSeek, Qwen and more) | `https://openrouter.ai/api/v1` |
+| OpenAI | `https://api.openai.com/v1` |
+| Groq | `https://api.groq.com/openai/v1` |
+
+Cloud services charge per token. Effort Thorough and Maximum send several requests per answer, so they cost more. When a service has a lower output limit than VibeBasic asks for, VibeBasic uses the service's limit.
 
 Good to know:
 

@@ -14,6 +14,7 @@ import { type CodeSelection, applyCodeProposal, extractCode, skippedProblem } fr
 import { buildCodeRequest, buildFixRequest, buildFormRequest, type FixError } from './context';
 import { detectServer, isVisionError, liveContextTokens, withDetected } from './detect';
 import { effortFor, retryEffort } from './effort';
+import { learnedOutputLimit, retryOutputLimit } from './outputLimit';
 import { renderFormImage } from './formImage';
 import { fitText, layoutProblems, snapNearMisses } from './layoutCheck';
 import { LoopWatch } from './loopDetect';
@@ -595,7 +596,9 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
      */
     const capped = async (messages: ChatMessage[], x: AiChatOptions, m: AiLogMode): Promise<string> => {
       if (++attempts > MAX_ATTEMPTS) throw new Error('The AI request stopped after four attempts. Review the AI settings before trying again.');
-      const maxTokens = outputCap(settings.maxTokens ?? 65536, settings.contextTokens, messages.reduce((n, y) => n + contentChars(y.content), 0));
+      const fit = outputCap(settings.maxTokens ?? 65536, settings.contextTokens, messages.reduce((n, y) => n + contentChars(y.content), 0));
+      // a cloud API that named a lower output limit in this session gets that limit
+      const maxTokens = Math.min(fit, learnedOutputLimit(server) ?? fit);
       // a level the server does not take goes as the nearest one it does (learnt from its 400, kept for the session)
       const sent = effortFor(settings.baseUrl, level);
       try { return await attempt(messages, sent, { ...x, ...penalties, maxTokens }, m, partial); }
@@ -603,6 +606,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
         const message = e instanceof Error ? e.message : String(e);
         if (o.signal?.aborted || classifyAiError(message) === 'output_limit') throw e;
         if (retryEffort(settings.baseUrl, sent, message)) return capped(messages, x, 'retry');
+        if (retryOutputLimit(server, maxTokens, message) !== undefined) return capped(messages, x, 'retry');
         if (penalties.presencePenalty !== undefined && rejectsPenalties(message)) { noPenalties.add(server); penalties = {}; return capped(messages, x, 'retry'); }
         throw e;
       }
