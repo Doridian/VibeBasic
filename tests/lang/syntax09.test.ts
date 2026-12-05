@@ -103,6 +103,16 @@ describe('A2 syntax', () => {
     ])).toEqual(['TrueFalse']);
   });
 
+  it('Option Compare Database (database applications) compares like Text', async () => {
+    expect(await out(lines(
+      'Option Compare Database',
+      'Option Explicit',
+      'Sub Main()',
+      '  Debug.Print "abc" = "ABC"; InStr("xAbc", "aB"); StrComp("abc", "ABC")',
+      'End Sub'))).toEqual(['True 2  0 ']);
+    expect(checkLineSyntax('Option Compare Database')).toBeNull();
+  });
+
   it('GoSub / Return, nested, and Return without GoSub (error 3)', async () => {
     expect(await out(lines(
       'Sub Main()',

@@ -1223,7 +1223,7 @@ export class StatementParser extends Parser {
 
   // ---- module level ----
 
-  /** `Option Explicit`, `Option Base 0|1`, `Option Compare Binary|Text`, `Option Private Module` (accepted, no effect). */
+  /** `Option Explicit`, `Option Base 0|1`, `Option Compare Binary|Text|Database`, `Option Private Module` (accepted, no effect). */
   private parseOption(ast: ModuleAst | null = null): void {
     this.advance(); // Option
     if (this.isKeyword('explicit')) { this.advance(); if (ast) ast.optionExplicit = true; return; }
@@ -1240,10 +1240,12 @@ export class StatementParser extends Parser {
     }
     if (w === 'compare') {
       this.advance();
-      if (next !== 'binary' && next !== 'text') this.fail('Expected: Binary or Text');
+      // Database: the first line of every module of a database application; it compares as its locale, i.e. like Text
+      if (next !== 'binary' && next !== 'text' && next !== 'database') this.fail('Expected: Binary or Text');
       this.advance();
-      if (ast) ast.optionCompareText = next === 'text';
-      this.textCompare = next === 'text';
+      const text = next !== 'binary';
+      if (ast) ast.optionCompareText = text;
+      this.textCompare = text;
       return;
     }
     if (w === 'private' && next === 'module') { this.advance(); this.advance(); return; }
