@@ -50,6 +50,36 @@ describe('A2 syntax', () => {
     expect(h.lines()).toEqual(['xBz', '1B3', 'pqC', 'bcd 3 1.50', '[MsgBox] hi', ' 448 ']);
   });
 
+
+  it('checks reordered named arguments against their typed ByRef parameters', async () => {
+    expect(await out(lines(
+      'Sub Main()',
+      '  Dim i As Integer, n As Long',
+      '  i = 2: n = 40',
+      '  Update N:=n, I:=i',
+      '  Debug.Print i; n',
+      'End Sub',
+      'Sub Update(ByRef i As Integer, ByRef n As Long)',
+      '  i = i + 1: n = n + 1',
+      'End Sub',
+    ))).toEqual([' 3  41 ']);
+  });
+
+  it('uses the calling module comparison for explicit vbUseCompareOption', async () => {
+    const program = lines(
+      'Sub Main()',
+      '  Debug.Print InStrRev("AxA", "a", -1, vbUseCompareOption)',
+      '  Debug.Print Replace("AxA", "a", "*", 1, -1, vbUseCompareOption)',
+      '  Debug.Print Join(Split("xAy", "a", Compare:=vbUseCompareOption), "|")',
+      '  Debug.Print UBound(Filter(Array("Apple", "Pear"), "apple", True, vbUseCompareOption))',
+      '  Debug.Print InStrRev("AxA", "a"); Replace("AxA", "a", "*"); Join(Split("xAy", "a"), "|"); UBound(Filter(Array("Apple"), "apple"))',
+      '  Debug.Print InStrRev("AxA", "a", -1, vbBinaryCompare); InStrRev("AxA", "a", -1, vbTextCompare)',
+      'End Sub',
+    );
+    expect(await out('Option Compare Text\n' + program)).toEqual([' 3 ', '*x*', 'x|y', ' 0 ', ' 0 AxAxAy-1 ', ' 0  3 ']);
+    expect(await out(program)).toEqual([' 0 ', 'AxA', 'xAy', '-1 ', ' 0 AxAxAy-1 ', ' 0  3 ']);
+  });
+
   it('Option Base 1 sets the lower bound of Dim and Array (per module); Option Compare Text compares without case; Global', async () => {
     expect(await out(lines(
       'Option Base 1',

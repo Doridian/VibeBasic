@@ -368,3 +368,26 @@ test('a class module: (General) / Class in the Object box, Initialize stub, Prop
   w.gotoProcedure('Class', 'Initialize');
   expect(w.getSource()).toMatch(/\n\nPrivate Sub Class_Initialize\(\)\n\nEnd Sub$/);
 });
+
+test('moving across unchanged lines reuses the source identifiers until the source changes', async () => {
+  const prettify = await import('../../src/lang/prettify');
+  const collect = vi.spyOn(prettify, 'collectIdentifiers');
+  try {
+    ide.setOptions({ autoSyntaxCheck: false });
+    set('Dim MyVar\nDim Other\nDim Third', 0);
+    toLine(2);
+    toLine(3);
+    toLine(1);
+    expect(collect).toHaveBeenCalledTimes(1);
+    set('Dim NewName\nnewname = 1\nDim Third', 15);
+    toLine(3);
+    expect(cw.getSource().split('\n')[1]).toBe('NewName = 1');
+    set('Dim MyVar\noutputbox.Text = ""', 0);
+    toLine(2);
+    const textBox = form().controls.find(c => c.type === 'TextBox')!;
+    const { renameCmd } = await import('../../src/model/commands');
+    ide.stack.execute(renameCmd(form().id, textBox.id, 'OutputBox', null));
+    toLine(1);
+    expect(cw.getSource().split('\n')[1]).toBe('OutputBox.Text = ""');
+  } finally { collect.mockRestore(); }
+});

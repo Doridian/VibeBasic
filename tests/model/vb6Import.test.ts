@@ -164,3 +164,16 @@ test('Windows-1252 text decodes (æøå)', async () => {
   expect(f.props.Caption).toBe('Blåbærsyltetøy');
   expect(f.code).toContain('"Hei på deg"');
 });
+
+test('a .vbp syntax warning uses the project conditional compilation arguments', async () => {
+  const source = [
+    'Attribute VB_Name = "Module1"', '#If WinStyle = 1 Then', 'Public Sub Main()',
+    '    Dim x As Long', 'End Sub', '#Else', 'Public Sub Main()', '    Dim As Long', 'End Sub', '#End If',
+  ].join('\n');
+  const readProject = (constant: string) => importVbp('/p/Probe.vbp', async path => new TextEncoder().encode(
+    path.endsWith('.vbp') ? 'Type=Exe\nModule=Module1; Main.bas\nStartup="Sub Main"\n' + 'CondComp="' + constant + '"\n' : source));
+  const warning = /^Module1, line \d+: Expected: identifier$/;
+  expect((await readProject('WinStyle = 1')).warnings).not.toContainEqual(expect.stringMatching(warning));
+  expect((await readProject('WinStyle = 0')).warnings).toContainEqual(expect.stringMatching(warning));
+  expect((await readProject('WinStyle')).warnings).toContainEqual(expect.stringMatching(/CondComp/));
+});

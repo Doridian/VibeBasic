@@ -81,8 +81,14 @@ function formOf(p: Project, formId: string): FormDef {
   if (!f) throw new Error(`Form not found: ${formId}`);
   return f;
 }
-function controlOf(f: FormDef, id: string): ControlDef {
-  const c = f.controls.find(x => x.id === id);
+/** Resolve a group before applying any changes. As with find(), the first matching control wins. */
+function controlIndex(form: FormDef): Map<string, ControlDef> {
+  const index = new Map<string, ControlDef>();
+  for (const c of form.controls) if (!index.has(c.id)) index.set(c.id, c);
+  return index;
+}
+function controlOf(source: FormDef | Map<string, ControlDef>, id: string): ControlDef {
+  const c = source instanceof Map ? source.get(id) : source.controls.find(x => x.id === id);
   if (!c) throw new Error(`Control not found: ${id}`);
   return c;
 }
@@ -178,8 +184,8 @@ export function moveResizeCmd(formId: string, rects: Rect[]): Command {
   return {
     label: changes.length === 1 ? 'Move/resize control' : `Move/resize ${changes.length} controls`,
     do(p) {
-      const f = formOf(p, formId);
-      const targets = changes.map(ch => controlOf(f, ch.id)); // validate everything before mutating anything
+      const index = controlIndex(formOf(p, formId));
+      const targets = changes.map(ch => controlOf(index, ch.id)); // validate everything before mutating anything
       old = [];
       changes.forEach((ch, i) => {
         const c = targets[i];
@@ -191,8 +197,8 @@ export function moveResizeCmd(formId: string, rects: Rect[]): Command {
       });
     },
     undo(p) {
-      const f = formOf(p, formId);
-      const targets = old.map(o => controlOf(f, o.id));
+      const index = controlIndex(formOf(p, formId));
+      const targets = old.map(o => controlOf(index, o.id));
       for (let i = old.length - 1; i >= 0; i--) { // reverse: a duplicated id must end at its first old value
         const c = targets[i], o = old[i];
         for (const k of RECT_KEYS) {
@@ -213,12 +219,24 @@ export function reparentCmd(formId: string, items: { id: string; parentId: strin
   return {
     label: changes.length === 1 ? 'Move control' : `Move ${changes.length} controls`,
     do(p) {
-      const f = formOf(p, formId);
-      const targets = changes.map(ch => controlOf(f, ch.id));
+      const index = controlIndex(formOf(p, formId));
+      const targets = changes.map(ch => controlOf(index, ch.id));
+      // A group drag usually has one destination. Check its ancestor chain once for all moving controls.
+      const byParent = new Map<string, Set<string>>();
       for (const ch of changes) {
         if (ch.parentId === null) continue;
-        controlOf(f, ch.parentId);
-        if (withDescendants(f, [ch.id]).has(ch.parentId)) throw new Error('A control cannot be placed inside itself');
+        let moving = byParent.get(ch.parentId);
+        if (!moving) byParent.set(ch.parentId, moving = new Set());
+        moving.add(ch.id);
+      }
+      for (const [parentId, moving] of byParent) {
+        let parent: ControlDef | undefined = controlOf(index, parentId);
+        const seen = new Set<string>();
+        while (parent && !seen.has(parent.id)) {
+          if (moving.has(parent.id)) throw new Error('A control cannot be placed inside itself');
+          seen.add(parent.id);
+          parent = parent.parentId === null ? undefined : index.get(parent.parentId);
+        }
       }
       old = targets.map(c => ({ id: c.id, parentId: c.parentId, tab: c.tab, props: Object.fromEntries(POS_KEYS.map(k => [k, c.props[k]])) }));
       changes.forEach((ch, i) => {
@@ -228,8 +246,8 @@ export function reparentCmd(formId: string, items: { id: string; parentId: strin
       });
     },
     undo(p) {
-      const f = formOf(p, formId);
-      const targets = old.map(o => controlOf(f, o.id));
+      const index = controlIndex(formOf(p, formId));
+      const targets = old.map(o => controlOf(index, o.id));
       for (let i = old.length - 1; i >= 0; i--) {
         targets[i].parentId = old[i].parentId;
         if (old[i].tab === undefined) delete targets[i].tab; else targets[i].tab = old[i].tab;

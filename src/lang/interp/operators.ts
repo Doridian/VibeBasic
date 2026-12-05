@@ -150,12 +150,19 @@ export function likeMatch(text: string, pattern: string, ci = false): boolean {
       let body = pattern.slice(i + 1, end);
       let neg = false;
       if (body.startsWith('!')) { neg = true; body = body.slice(1); }
-      if (body === '') re += neg ? '[\\s\\S]' : '(?!)';
+      if (body === '') re += neg ? '[\\s\\S]' : '';
       else re += '[' + (neg ? '^' : '') + body.replace(/[\\\]^]/g, m => '\\' + m) + ']';
       i = end;
     } else re += c.replace(/[.*+?^${}()|[\]\\/]/g, m => '\\' + m);
   }
-  return new RegExp('^' + re + '$', ci ? 'ui' : 'u').test(text);
+  let matcher: RegExp;
+  try {
+    matcher = new RegExp('^' + re + '$', ci ? 'ui' : 'u');
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+    throw new VBRuntimeError(93, 'Invalid pattern string');
+  }
+  return matcher.test(text);
 }
 
 const COMPARE_OPS = new Set<BinaryOp>(['=', '<>', '<', '>', '<=', '>=']);

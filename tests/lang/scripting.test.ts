@@ -3,8 +3,7 @@ import { expect, test } from 'vitest';
 import { Program } from '../../src/lang/interp/program';
 import { TestHost } from './testHost';
 
-async function run(body: string) {
-  const host = new TestHost();
+async function run(body: string, host = new TestHost()) {
   host.fs.mkdirs('/app');
   const prog = new Program([{ name: 'Module1', kind: 'module', source: `Sub Main()\n${body}\nEnd Sub\n` }], host, { locale: 'en-US', appPath: '/app' });
   await prog.runEvent('Module1', 'Main');
@@ -62,6 +61,43 @@ Set ts = fso.CreateTextFile("a.txt", False): Debug.Print Err.Number`)).toEqual([
     '[one][two][three]TrueFalseTrue', 'a.txt 17 /app/a.txt 1 /app', 'True', 'FalseTrue', 'False', 'C:\\x y.txt y.tar txt', ' 53 ', ' 58 ']);
 });
 
+function readText(body: string, contents: string): Promise<string[]> {
+  const host = new TestHost();
+  host.fs.writeFile('/app/stream.txt', contents);
+  return run(`Dim fso As New Scripting.FileSystemObject, r As Object
+Set r = fso.OpenTextFile("stream.txt")
+${body}
+r.Close`, host);
+}
+
+test('TextStream columns start at one with a leading CRLF', async () => {
+  expect(await readText(`Debug.Print r.Line; r.Column; r.AtEndOfLine
+r.SkipLine
+Debug.Print r.Line; r.Column; r.ReadLine
+Debug.Print r.Line; r.Column; r.AtEndOfStream`, '\r\nhi\r\n'))
+    .toEqual([' 1  1 True', ' 2  1 hi', ' 3  1 True']);
+});
+
+test('TextStream tracks positions across Read, Skip, and ReadAll with mixed line breaks', async () => {
+  expect(await readText(`Debug.Print r.Read(2) = "a" & vbCr; r.Line; r.Column
+r.Skip 2
+Debug.Print r.Line; r.Column; r.AtEndOfLine
+Debug.Print r.ReadLine = ""; r.Line; r.Column
+Debug.Print r.ReadAll = "c" & vbCr & "de"; r.Line; r.Column`, 'a\r\nb\nc\rde'))
+    .toEqual(['True 2  1 ', ' 2  2 True', 'True 3  1 ', 'True 4  3 ']);
+});
+
+test('TextStream reports each line number during a long sequential scan', async () => {
+  expect(await readText(`Dim n As Long, total As Long
+Do Until r.AtEndOfStream
+  r.SkipLine
+  n = r.Line
+  total = total + n
+Loop
+Debug.Print n; total`, 'row\r\n'.repeat(10000)))
+    .toEqual([' 10001  50015000 ']);
+});
+
 test('CreateObject of an unknown ProgID is 429; New ADODB.Connection without a database host too', async () => {
   expect(await run(`On Error Resume Next
 Dim o As Object
@@ -70,4 +106,23 @@ Debug.Print Err.Number; Err.Description
 Err.Clear
 Set o = New ADODB.Connection
 Debug.Print Err.Number`)).toEqual([" 429 ActiveX component can't create object", ' 429 ']);
+});
+
+test('File and Folder expose each reported timestamp and fall back when the provider lacks one', async () => {
+  const host = new TestHost();
+  host.fs.writeFile('/app/old.txt', '');
+  const stat = host.fs.fsStat.bind(host.fs);
+  host.fs.fsStat = async path => {
+    const entry = await stat(path);
+    if (!entry) return null;
+    const mtime = new Date(1969, 5, 1).getTime();
+    return { ...entry, mtime, birthtime: new Date(1960, 5, 1).getTime(),
+      atime: entry.isDir ? undefined : new Date(1975, 5, 1).getTime() };
+  };
+  expect(await run(`Dim fso As New Scripting.FileSystemObject, f As Object
+Set f = fso.GetFile("old.txt")
+Debug.Print Year(f.DateCreated); Year(f.DateLastAccessed); Year(f.DateLastModified); Year(FileDateTime("old.txt"))
+Set f = fso.GetFolder(".")
+Debug.Print Year(f.DateCreated); Year(f.DateLastAccessed); Year(f.DateLastModified)`, host))
+    .toEqual([' 1960  1975  1969  1969 ', ' 1960  1969  1969 ']);
 });

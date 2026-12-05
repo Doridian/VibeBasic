@@ -11,6 +11,7 @@ import { serializeProject } from '../../src/model/serialize';
 import { projectFromTemplate, TEMPLATES } from '../../src/model/templates';
 import { toolboxTools } from '../../src/model/components';
 import { findSyntaxErrors } from '../../src/lang/parser';
+import { platform, setPlatform, winPaths } from '../../src/platform';
 
 const flush = () => new Promise(r => setTimeout(r, 0));
 const press = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.dlg98 button')].find(b => b.textContent === label)!.click();
@@ -192,4 +193,20 @@ test('File > New Project: the New tab only, no "Don\'t show"; Help explains and 
   expect(document.querySelector('.np-item.sel')!.textContent).toBe('Sub Main');
   press('Open');
   expect((await r).choice).toEqual({ kind: 'new', template: 'subMain' });
+});
+
+test('Recent Projects preserves independent Linux paths that differ only in case', async () => {
+  const previous = platform(), native = winPaths();
+  setPlatform('linux');
+  try {
+    const recent = new RecentProjects({
+      loadSettings: async () => null, saveSettings: async () => {},
+    } as unknown as Backend);
+    await recent.ready();
+    recent.add('/projects/Demo.vbb');
+    recent.add('/projects/demo.vbb');
+    expect(recent.list).toEqual(['/projects/demo.vbb', '/projects/Demo.vbb']);
+    recent.remove('/projects/Demo.vbb');
+    expect(recent.list).toEqual(['/projects/demo.vbb']);
+  } finally { setPlatform(previous, native); }
 });

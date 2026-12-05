@@ -9,7 +9,7 @@ import type { TextMessage } from './types';
 /** One step of a test: text (or a value) set into a control, or a click on it. */
 export type PlanStep = { set: string; value: string } | { click: string };
 /** What a test expects afterwards: a control showing a text (or a number), or a MsgBox (containing a word; "" any). */
-export type PlanExpect = { control: string; shows: string } | { msgbox: string };
+export type PlanExpect = { control: string; shows: string; exact?: boolean } | { msgbox: string };
 export interface PlanTest { name: string; steps: PlanStep[]; expect: PlanExpect[] }
 export interface PlanControl { name: string; type: string; purpose: string }
 export interface WizardPlan { summary: string; controls: PlanControl[]; behaviour: string[]; tests: PlanTest[] }
@@ -36,9 +36,9 @@ Rules:
 - "tests": 3 to ${MAX_PLAN_TESTS} cases a user would try. Each starts from a freshly started program with no files saved yet (the program finds none it saved before). Include at least one with empty or wrong input.
   - "set" puts text into a TextBox or ComboBox, "1" or "0" into a CheckBox, any value selects an OptionButton. "click" clicks a CommandButton, CheckBox or OptionButton.
   - "expect" { "control", "shows" }: the Caption of a Label or the Text of a TextBox must contain "shows" (a number matches when it is the same number; write it as the program formats it).
-    For a ListBox, one of its items must contain it.
+    For a ListBox, one of its items must contain it. Add "exact": true to require the entire text or item (case and surrounding spaces ignored).
   - "expect" { "msgbox": "word" }: a MsgBox must come up whose text contains the word ("" for any MsgBox). Use it for wrong input.
-  - Every expectation is checked once, after the last step: a control can show only one thing then. To check a state in between (paused, then resumed), make two tests.
+  - Every expectation is checked once, after the last step. Use one exact value per scalar control. To check a state in between (paused, then resumed), make two tests.
   - Only test what the program can show in its controls or a MsgBox; no files, timers, random numbers, dates or the clock.`;
 
 /** The plan request for a wizard request (the build request comes after it). */
@@ -73,6 +73,7 @@ export function parsePlan(reply: string): { plan: WizardPlan | null; problems: s
     return x && nameOk(x.name) ? [{ name: x.name.trim(), type: str(x.type) ?? '', purpose: str(x.purpose) ?? '' }] : [];
   });
   const known = new Set(controls.map(c => c.name.toLowerCase()));
+  const lists = new Set(controls.filter(c => c.type.trim().toLowerCase() === 'listbox').map(c => c.name.toLowerCase()));
   const behaviour = (Array.isArray(o.behaviour) ? o.behaviour : []).map(str).filter((s): s is string => !!s?.trim());
   const tests: PlanTest[] = [];
   for (const [i, t] of (Array.isArray(o.tests) ? o.tests : []).entries()) {
@@ -88,12 +89,13 @@ export function parsePlan(reply: string): { plan: WizardPlan | null; problems: s
     for (const e of Array.isArray(x.expect) ? x.expect : []) {
       const y = (e ?? {}) as Record<string, unknown>;
       if (str(y.msgbox) !== null) expect.push({ msgbox: str(y.msgbox)! });
-      else if (nameOk(y.control) && str(y.shows) !== null) expect.push({ control: y.control.trim(), shows: str(y.shows)! });
+      else if (nameOk(y.control) && str(y.shows) !== null)
+        expect.push({ control: y.control.trim(), shows: str(y.shows)!, ...(y.exact === true ? { exact: true } : {}) });
       else bad.push(`an expectation ${JSON.stringify(e)} that is neither {"control","shows"} nor {"msgbox"}`);
     }
     const names = [...steps.map(s => ('click' in s ? s.click : s.set)), ...expect.flatMap(e => ('control' in e ? [e.control] : []))];
     for (const n of names) if (!known.has(n.replace(/\(\d+\)$/, '').toLowerCase()) && !known.has(n.toLowerCase())) bad.push(`${n}, which is not in "controls"`);
-    const clash = contradiction({ name, steps, expect });
+    const clash = contradiction({ name, steps, expect }, name => lists.has(name) || lists.has(name.replace(/\(\d+\)$/, '')));
     if (clash) bad.push(clash);
     if (!steps.length) bad.push('no steps');
     if (!expect.length) bad.push('nothing to expect');
@@ -110,7 +112,7 @@ export const stepsText = (t: PlanTest): string =>
   t.steps.map(s => ('click' in s ? `click ${s.click}` : `${s.set} = ${JSON.stringify(s.value)}`)).join(', ');
 /** A test's expectations in one line. */
 export const expectText = (t: PlanTest): string =>
-  t.expect.map(e => ('msgbox' in e ? (e.msgbox ? `a MsgBox containing ${JSON.stringify(e.msgbox)}` : 'a MsgBox') : `${e.control} shows ${JSON.stringify(e.shows)}`)).join(' and ');
+  t.expect.map(e => ('msgbox' in e ? (e.msgbox ? `a MsgBox containing ${JSON.stringify(e.msgbox)}` : 'a MsgBox') : `${e.control} shows${e.exact ? ' exactly' : ''} ${JSON.stringify(e.shows)}`)).join(' and ');
 
 /** The wizard request with the plan: the build keeps the planned names and is told the tests it will be checked with. */
 export function withPlan(wizardPrompt: string, plan: WizardPlan): string {
@@ -128,31 +130,44 @@ export function withPlan(wizardPrompt: string, plan: WizardPlan): string {
   return lines.join('\n');
 }
 
-/**
- * Why a test cannot pass, when it expects one control to show two texts neither of which shows the other (every expectation
- * is checked once, after the last step), or null. Live 2026-12-05: "click Pause, click Pause; lblStatus shows "Paused" and
- * "Playing"" sent the fix round thinking for 17 minutes (496k tokens) about a program that was right.
- */
-export function contradiction(t: PlanTest): string | null {
+/** A scalar control can have only one exact final value. Substring checks may match different parts of it. */
+export function contradiction(t: PlanTest, isList: (name: string) => boolean = () => false): string | null {
   const seen = new Map<string, string>();
   for (const e of t.expect) {
-    if (!('control' in e)) continue;
+    if (!('control' in e) || !e.exact) continue;
     const key = e.control.toLowerCase(), was = seen.get(key);
+    if (isList(key)) continue;
     if (was === undefined) { seen.set(key, e.shows); continue; }
-    if (!shows(was, e.shows) && !shows(e.shows, was))
+    if (!shows(was, e.shows, true))
       return `${e.control} expected to show both ${JSON.stringify(was)} and ${JSON.stringify(e.shows)}, but everything is checked once, after the last step, so it can show only one; make two tests`;
   }
   return null;
 }
 
+// Keep each displayed number intact, including its sign, separators, and exponent.
+const NUMERIC_TOKEN = /[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:e[-+]?\d+)?/gi;
+
+function displayedNumber(token: string): number {
+  const [mantissa, exponent] = token.toLowerCase().split('e');
+  const separators = mantissa.match(/[.,]/g) ?? [];
+  if (separators.length < 2) return Number(token.replace(',', '.'));
+
+  // With both separators present, the last one is decimal. Repeated copies of just
+  // one separator are thousands groups. Ignore malformed groups as a whole.
+  const decimalAt = new Set(separators).size === 2 ? mantissa.lastIndexOf(separators[separators.length - 1]) : mantissa.length;
+  const groups = mantissa.slice(0, decimalAt).split(/[.,]/);
+  if (!/^[-+]?\d{1,3}$/.test(groups[0]) || groups.slice(1).some(group => !/^\d{3}$/.test(group))) return NaN;
+  const fraction = decimalAt < mantissa.length ? '.' + mantissa.slice(decimalAt + 1) : '';
+  return Number(groups.join('') + fraction + (exponent === undefined ? '' : 'e' + exponent));
+}
+
 /** Whether `actual` shows `expected`: contains it (case ignored), or holds the same number (to half a hundredth). */
-export function shows(actual: string, expected: string): boolean {
+export function shows(actual: string, expected: string, exact = false): boolean {
   const want = expected.trim();
+  if (exact) return actual.trim().toLowerCase() === want.toLowerCase();
   if (!want) return true;
-  if (actual.toLowerCase().includes(want.toLowerCase())) return true;
-  const num = (s: string) => Number(s.replace(/\s/g, '').replace(',', '.'));
-  if (!/^[-+]?\d+(?:[.,]\d+)?$/.test(want.replace(/[^\d.,+-]/g, '')) || !/\d/.test(want)) return false;
-  const target = num(want.replace(/[^\d.,+-]/g, ''));
+  if (want.match(NUMERIC_TOKEN)?.[0] !== want) return actual.toLowerCase().includes(want.toLowerCase());
+  const target = displayedNumber(want);
   if (!Number.isFinite(target)) return false;
-  return (actual.match(/[-+]?\d+(?:[.,]\d+)?/g) ?? []).some(m => Math.abs(num(m) - target) <= 0.005 + 1e-9);
+  return (actual.match(NUMERIC_TOKEN) ?? []).some(token => Math.abs(displayedNumber(token) - target) <= 0.005 + 1e-9);
 }

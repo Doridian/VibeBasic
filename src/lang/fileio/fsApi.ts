@@ -14,6 +14,9 @@ export interface FileStat {
   size: number;
   /** Modification time, ms since 1970 (UTC). */
   mtime: number;
+  /** Creation and last-access times, when the filesystem provides them (ms since 1970 UTC). */
+  birthtime?: number;
+  atime?: number;
   readOnly: boolean;
   hidden: boolean;
   /** Windows: the file's attributes (vbReadOnly 1, vbHidden 2, vbSystem 4, vbDirectory 16, vbArchive 32). */

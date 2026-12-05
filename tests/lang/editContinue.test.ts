@@ -42,6 +42,62 @@ async function editAtBreak(modules: SourceModule[], edit: (p: Program) => EditRe
 const FOO_OLD = src('Sub Main()', '  Foo', '  Stop', '  Foo', 'End Sub', 'Sub Foo()', '  Debug.Print "old"', 'End Sub');
 const mod1 = (source: string): SourceModule[] => [{ name: 'Module1', kind: 'module', source }];
 
+
+test('continuing uses edited argument names in statements and nested calls', async () => {
+  const old = src('Sub Main()', '  Stop', '  Show a:="one", b:="two"',
+    '  Debug.Print Pair(a:="first", b:="second")', 'End Sub',
+    'Sub Show(ByVal a As String, ByVal b As String)', '  Debug.Print a & "|" & b', 'End Sub',
+    'Function Pair(ByVal a As String, ByVal b As String) As String', '  Pair = a & "|" & b', 'End Function');
+  const updated = old.replace('Show a:="one", b:="two"', 'Show b:="one", a:="two"')
+    .replace('Pair(a:="first", b:="second")', 'Pair(b:="first", a:="second")');
+  const { host, result } = await editAtBreak(mod1(old), p => p.applyEdits(mod1(updated)));
+  expect(result).toEqual({ kind: 'applied' });
+  expect(host.lines()).toEqual(['two|one', 'second|first']);
+});
+
+test('preserves the earlier matching line when the edited module repeats it in the suffix', () => {
+  const m = lineMap('start\nchange\nrepeat', 'start\nreplacement\nrepeat\nrepeat');
+  expect([1, 2, 3].map(m)).toEqual([1, null, 3]);
+});
+
+test('applies a local edit and keeps break positions in a large module', async () => {
+  const old = src('Sub Main()', '  Stop', '  Debug.Print "old"', '  Stop', 'End Sub',
+    ...Array.from({ length: 6000 }, (_, i) => "' Comment " + i));
+  const updated = old.replace('"old"', '"new"');
+  const stopped: number[] = [];
+  let result: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), (p, n) => {
+    stopped.push(p.debug.context()!.line);
+    if (n === 1) result = p.applyEdits(mod1(updated));
+  });
+  expect(result).toEqual({ kind: 'applied' });
+  expect(stopped).toEqual([2, 4]);
+  expect(host.lines()).toEqual(['new']);
+});
+
+test('applies distant one-line edits in a large module while keeping repeated stopped lines', async () => {
+  const old = src('Sub Main()', '  Stop', '  Debug.Print "old"', '  Debug.Print "repeat"', '  Stop', 'End Sub',
+    ...Array.from({ length: 6000 }, (_, i) => "' Comment " + i), "' end");
+  const updated = old.replace('"old"', '"new"\n  Debug.Print "repeat"').replace("' end", "' changed end");
+  const stopped: number[] = [];
+  let result: EditResult | undefined;
+  const { host } = await debugRun(mod1(old), (p, n) => {
+    stopped.push(p.debug.context()!.line);
+    if (n === 1) result = p.applyEdits(mod1(updated));
+  });
+  expect(result).toEqual({ kind: 'applied' });
+  expect(stopped).toEqual([2, 6]);
+  expect(host.lines()).toEqual(['new', 'repeat', 'repeat']);
+});
+
+test('large rewrites keep the same earlier match for repeated lines', () => {
+  const removed = Array.from({ length: 140 }, (_, i) => 'removed ' + i);
+  const inserted = Array.from({ length: 140 }, (_, i) => 'inserted ' + i);
+  const m = lineMap(src('start', ...removed, 'repeat', 'repeat', 'finish'),
+    src('start', ...inserted, 'repeat', 'other', 'repeat', 'repeat', 'finish'));
+  expect([1, 2, 142, 143, 144].map(m)).toEqual([1, null, 142, 144, 146]);
+});
+
 test('an edited procedure that is not running is used from its next call', async () => {
   const { host, result } = await editAtBreak(mod1(FOO_OLD), p => p.applyEdits(mod1(FOO_OLD.replace('"old"', '"new"'))));
   expect(result).toEqual({ kind: 'applied' });

@@ -3,6 +3,8 @@
 // import (an unsupported control, a missing file, code VibeBasic does not run ...) becomes a warning for the import report.
 // The file reading is passed in (the backend's readBinaryFile in the IDE), so this stays pure and testable.
 import { findSyntaxErrors } from '../lang/parser';
+import { parseCondConsts, type CondConsts } from '../lang/condComp';
+import { VBSyntaxError } from '../lang/errors';
 import { winPaths } from '../platform';
 import { winDirOf, winResolve } from '../lang/fileio/winPath';
 import { componentDef, normalizeComponents, usedComponents } from './components';
@@ -538,9 +540,9 @@ export function importCls(text: string, file: string): ModuleDef {
 // Files and projects
 
 /** The code problems of the imported items (Declare and the other VB6 statements VibeBasic does not run), at most 5 per item. */
-function codeWarnings(items: { name: string; code: string }[], warn: (m: string) => void): void {
+function codeWarnings(items: { name: string; code: string }[], warn: (m: string) => void, constants?: CondConsts): void {
   for (const it of items) {
-    const errs = findSyntaxErrors(it.code, it.name);
+    const errs = findSyntaxErrors(it.code, it.name, constants);
     for (const e of errs.slice(0, 5)) warn(`${it.name}, line ${e.line}: ${e.message}`);
     if (errs.length > 5) warn(`${it.name}: ${errs.length - 5} more line(s) with unsupported code.`);
   }
@@ -710,6 +712,12 @@ export async function importVbp(path: string, read: ReadBytes): Promise<Vb6Proje
     ...(Object.keys(info.version).length ? { versionInfo: { ...DEFAULT_VERSION, ...info.version } } : {}),
   };
   project.components = normalizeComponents(components, usedComponents(project));
-  codeWarnings([...forms, ...modules], warn);
+  try {
+    const constants = info.condComp ? parseCondConsts(info.condComp) : undefined;
+    codeWarnings([...forms, ...modules], warn, constants);
+  } catch (error) {
+    if (!(error instanceof VBSyntaxError)) throw error;
+    warn(`CondComp: ${error.message}`);
+  }
   return { project, warnings: [...new Set(warnings)] };
 }

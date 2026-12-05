@@ -1,5 +1,5 @@
 import {
-  CommandStack, addControlsCmd, deleteControlsCmd, moveResizeCmd, setPropertyCmd, renameCmd, zOrderCmd,
+  CommandStack, addControlsCmd, deleteControlsCmd, moveResizeCmd, reparentCmd, setPropertyCmd, renameCmd, zOrderCmd,
   compositeCmd, addFormCmd, addModuleCmd, removeItemCmd, type Command,
 } from '../../src/model/commands';
 import { newProject, newControl, newId } from '../../src/model/controls';
@@ -497,4 +497,30 @@ test('undo / redo of Add Module and Add Form keeps the code typed in since (revi
   expect(project.forms[1].code).toContain('Form_Load');
   stack.undo(); stack.redo();   // a second round keeps it too
   expect(project.forms[1].code).toContain('Form_Load');
+});
+
+test.each(['move', 'reparent'] as const)('%s and undo resolve a group in linear control reads', operation => {
+  const { form, stack } = setup();
+  const [frame, prototype] = seed(form, 'Frame', 'Label');
+  const children = Array.from({ length: 80 }, (_, i) => ({
+    ...prototype, id: `c${i}`, props: { ...prototype.props, Left: i },
+  }));
+  const controls = [frame, ...children];
+  let reads = 0;
+  form.controls = new Proxy(controls, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const changes = children.map(c => ({ id: c.id, left: 900, top: 600, width: 100, height: 100, parentId: frame.id }));
+  stack.execute(operation === 'move' ? moveResizeCmd(form.id, changes) : reparentCmd(form.id, changes));
+  expect(children.every(c => c.props.Left === 900)).toBe(true);
+  expect(reads).toBeLessThanOrEqual(controls.length * 5);
+  reads = 0;
+  stack.undo();
+  expect(children.every((c, i) => c.props.Left === i && c.parentId === null)).toBe(true);
+  expect(reads).toBeLessThanOrEqual(controls.length * 5);
+  stack.redo();
+  expect(children.every(c => c.props.Left === 900)).toBe(true);
 });

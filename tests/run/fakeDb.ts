@@ -5,7 +5,7 @@ import type { DatabaseApi, DbExecResult, DbQueryResult, DbValue } from '../../sr
 interface SqliteDb {
   exec(sql: string): void;
   prepare(sql: string): {
-    setReturnArrays(on: boolean): void; columns(): { name: string; type: string | null }[];
+    setReturnArrays(on: boolean): void; setReadBigInts(on: boolean): void; columns(): { name: string; type: string | null }[];
     all(...a: unknown[]): unknown[]; get(...a: unknown[]): unknown; run(...a: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
   };
 }
@@ -57,6 +57,7 @@ export class FakeDb implements DatabaseApi {
     if (!d) throw new Error('3420|Object invalid or no longer set.');
     try {
       const st = d.prepare(sql);
+      st.setReadBigInts(true);   // Model SQLite i64 -> JSON number -> JavaScript Number, including unsafe integers.
       st.setReturnArrays(true);
       const cols = st.columns();
       const rows = st.all(...params.map(arg)) as unknown[][];

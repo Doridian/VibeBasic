@@ -85,10 +85,12 @@ export function createProjectExplorer(host: HTMLElement, ide: IdeState, env?: De
   const doc = host.ownerDocument;
   const designerEnv: DesignerEnv = env ?? { mdiHost: doc.body };
   let flat = false;
+  const treeId = `pe98-${newId()}`;
 
   const isForm = (id: string | null) => !!id && ide.project.forms.some(f => f.id === id);
   const viewCode = (id: string | null) => { if (id && (isForm(id) || ide.project.modules.some(m => m.id === id))) openCodeWindow(ide, id, designerEnv); };
   const viewObject = (id: string | null) => { if (id && isForm(id)) openDesigner(ide, id, designerEnv); };
+  const openItem = (id: string) => isForm(id) ? viewObject(id) : viewCode(id);
   const select = (id: string | null) => {
     ide.explorerItemId = id;
     // a module: no form selection, so the Properties window shows the module ((Name), VB6)
@@ -104,7 +106,7 @@ export function createProjectExplorer(host: HTMLElement, ide: IdeState, env?: De
     btn('View Code', 'View Code', () => viewCode(ide.explorerItemId)),
     btn('View Object', 'View Object', () => viewObject(ide.explorerItemId)),
     btn('Toggle Folders', 'Toggle Folders', () => { flat = !flat; render(); }));
-  const tree = h('div', { class: 'pe98-tree', tabindex: '0' });
+  const tree = h('div', { class: 'pe98-tree', tabindex: '0', role: 'listbox', 'aria-label': 'Project Explorer' });
   const el = h('div', { class: 'pe98' }, buttons, tree);
   host.appendChild(el);
 
@@ -116,10 +118,12 @@ export function createProjectExplorer(host: HTMLElement, ide: IdeState, env?: De
   function row(text: string, level: number, kind: 'project' | 'folder' | 'form' | 'module' | 'class', id?: string): HTMLElement {
     const r = h('div', { class: `pe98-row pe98-${kind}${id && id === ide.explorerItemId ? ' selected' : ''}`, dataset: { kind, ...(id ? { id } : {}) }, style: `padding-left:${4 + level * 14}px` }, text);
     if (id) {
+      r.id = `${treeId}-${id}`;
+      r.setAttribute('role', 'option');
       r.addEventListener('mousedown', () => select(id));
-      r.addEventListener('dblclick', () => (kind === 'form' ? viewObject(id) : viewCode(id)));
+      r.addEventListener('dblclick', () => openItem(id));
       // a right-click selects the row too (the mousedown above); its menu is in contextMenus.ts
-    }
+    } else r.setAttribute('role', 'presentation');
     return r;
   }
 
@@ -141,11 +145,41 @@ export function createProjectExplorer(host: HTMLElement, ide: IdeState, env?: De
       if (classes.length) rows.push(row('Class Modules', 1, 'folder'), ...classes);
     }
     tree.replaceChildren(...rows);
+    markSelected();
   }
 
+  const itemRows = () => [...tree.querySelectorAll<HTMLElement>('.pe98-row[data-id]')];
   const markSelected = () => {
-    for (const r of tree.querySelectorAll<HTMLElement>('.pe98-row[data-id]')) r.classList.toggle('selected', r.dataset.id === ide.explorerItemId);
+    let active: HTMLElement | undefined;
+    for (const r of itemRows()) {
+      const selected = r.dataset.id === ide.explorerItemId;
+      r.classList.toggle('selected', selected);
+      r.setAttribute('aria-selected', String(selected));
+      if (selected) active = r;
+    }
+    if (active) tree.setAttribute('aria-activedescendant', active.id);
+    else tree.removeAttribute('aria-activedescendant');
   };
+  tree.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key === 'Enter') {
+      if (ide.explorerItemId) {
+        e.preventDefault();
+        openItem(ide.explorerItemId);
+      }
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const rows = itemRows();
+    if (!rows.length) return;
+    const current = rows.findIndex(r => r.dataset.id === ide.explorerItemId);
+    const last = rows.length - 1;
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? last
+      : e.key === 'ArrowDown' ? Math.min(last, current + 1) : current < 0 ? last : Math.max(0, current - 1);
+    e.preventDefault();
+    select(rows[next].dataset.id!);
+    rows[next].scrollIntoView?.({ block: 'nearest' });
+  });
   ide.on('project', () => {
     if (ide.explorerItemId && !ide.project.forms.some(f => f.id === ide.explorerItemId) && !ide.project.modules.some(m => m.id === ide.explorerItemId)) ide.explorerItemId = null;
     if (shownKey() === lastKey) markSelected(); else render();

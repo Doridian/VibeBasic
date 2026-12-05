@@ -234,3 +234,22 @@ test('Add Class Module makes Class1 (Instancing 1) in a Class Modules folder; th
   ide.setSelection(null);
   expect([...props.querySelectorAll('.pw98-row')].map(r => r.textContent)).toEqual(['(Name)Class1', 'Instancing1 - Private']);
 });
+
+test('keyboard focus navigates selectable project entries and opens a module', () => {
+  const explorer = createProjectExplorer(host, ide, { mdiHost: host });
+  addModule(ide);
+  addModule(ide, undefined, 'class');
+  explorer.select(ide.project.forms[0].id);
+  explorer.focus();
+  const tree = document.activeElement!;
+  const key = (key: string) => tree.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  key('ArrowDown');
+  expect(explorer.selected()).toBe(ide.project.modules[0].id);
+  key('End');
+  expect(explorer.selected()).toBe(ide.project.modules[1].id);
+  expect(document.getElementById(tree.getAttribute('aria-activedescendant')!)?.textContent).toContain('Class1');
+  key('ArrowUp');
+  key('Enter');
+  expect(ide.activeView).toEqual({ kind: 'code', itemId: ide.project.modules[0].id });
+  expect(host.querySelector('.cm-editor')).not.toBeNull();
+});

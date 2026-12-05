@@ -1,15 +1,18 @@
 // The projects opened or saved last (newest first): the New Project dialog's Recent tab and the list at the end of the File menu.
 // Kept in the app's settings ('recent'), as VB6 kept its list in the registry.
 import type { Backend } from '../backend/backend';
+import { platform } from '../platform';
 
 export const MAX_RECENT = 8;
 
 type Store = Pick<Backend, 'loadSettings' | 'saveSettings'>;
 
-/** `path` first, without another spelling of it (a path's case does not matter on Windows and macOS), at most MAX_RECENT. */
+const pathKey = (path: string): string => platform() === 'linux' ? path : path.toLowerCase();
+
+/** Keep the latest spelling of each path and at most MAX_RECENT entries. */
 export function withRecent(list: readonly string[], path: string): string[] {
-  const l = path.toLowerCase();
-  return [path, ...list.filter(p => p.toLowerCase() !== l)].slice(0, MAX_RECENT);
+  const key = pathKey(path);
+  return [path, ...list.filter(p => pathKey(p) !== key)].slice(0, MAX_RECENT);
 }
 
 /** The file name without its folder and extension: "C:\Kalk\Kalk.vbb" -> "Kalk". */
@@ -43,7 +46,10 @@ export class RecentProjects {
   add(path: string): void { this.change(list => withRecent(list, path)); }
 
   /** A project that could not be opened leaves the list. */
-  remove(path: string): void { this.change(list => list.filter(p => p.toLowerCase() !== path.toLowerCase())); }
+  remove(path: string): void {
+    const key = pathKey(path);
+    this.change(list => list.filter(p => pathKey(p) !== key));
+  }
 
   private change(change: (list: string[]) => string[]): void {
     this.list = change(this.list);

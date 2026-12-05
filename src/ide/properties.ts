@@ -38,12 +38,14 @@ let rememberedTab = (() => { try { return localStorage.getItem(TAB_KEY) === '1' 
 
 interface Target { id: string | 'form'; type: ControlType; name: string; index: number | null; props: Record<string, PropValue> }
 
+type CommitResult = boolean | Promise<boolean>;
+
 export interface PropertiesWindow {
   refresh(): void;
   focus(): void;
   /** Commits a value typed in the active row but not yet entered (VB6 does so before Run, Save and Make). False when the text is
    *  invalid (a message box says so, and the caller should not go on). */
-  commitPendingEdit(): boolean;
+  commitPendingEdit(): CommitResult;
 }
 
 /** "Form1 Form" → <b>Form1</b> Form, as in VB6's object box. */
@@ -60,7 +62,8 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
   let active: string | null = null;      // the selected property row
   let wantFocus = false;                 // move the keyboard focus to the active row after the next render
   let epoch = 0;                         // bumped on every render; editors of older renders are dead
-  let flushEdit: (() => boolean) | null = null;   // commits the active inline editor; false when the text is invalid
+  let flushEdit: (() => CommitResult) | null = null;   // commits the active inline editor; false when the text is invalid
+  let pendingDecision: Promise<boolean> | null = null;
   let openActive: (() => void) | null = null;     // opens the active row's dialog/popup (Enter, double-click, typing)
   let closers: (() => void)[] = [];               // closes the open lists/popups of the current render
   let rowOrder: string[] = [];
@@ -98,10 +101,13 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
   };
   const labelOf = (name: string, index: number | null, type: string) => `${name}${index !== null ? `(${index})` : ''} ${type}`;
 
-  const invalid = async () => {
-    await messageBox98(doc, { prompt: 'Invalid property value', title: 'VibeBasic', buttons: VB_OK_EXCL });
-    wantFocus = true;
-    refresh();
+  const invalid = () => {
+    trackDecision(messageBox98(doc, { prompt: 'Invalid property value', title: 'VibeBasic', buttons: VB_OK_EXCL }).then(() => {
+      wantFocus = true;
+      refresh();
+      return false;
+    }));
+    return false;
   };
 
   function setValue(form: FormDef, ts: Target[], def: PropDef, value: PropValue, extra: Command[] = []): void {
@@ -109,18 +115,18 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
     ide.stack.execute(extra.length || cmds.length > 1 ? compositeCmd(`Change ${def.name}`, [...extra, ...cmds]) : cmds[0]);
   }
 
-  async function setName(form: FormDef, t: Target, text: string): Promise<void> {
+  function setName(form: FormDef, t: Target, text: string): CommitResult {
     const name = text.trim();
     if (!validateName(name)) return invalid();
     if (t.id === 'form') {
-      if (name === form.name) { refresh(); return; }
+      if (name === form.name) { refresh(); return true; }
       const clash = ide.project.forms.some(f => f.id !== form.id && f.name.toLowerCase() === name.toLowerCase())
         || ide.project.modules.some(m => m.name.toLowerCase() === name.toLowerCase());
       if (clash) return invalid();
       ide.stack.execute(renameCmd(form.id, 'form', name, null));
-      return;
+      return true;
     }
-    if (name === t.name) { refresh(); return; }
+    if (name === t.name) { refresh(); return true; }
     const others = form.controls.filter(c => c.id !== t.id && c.name.toLowerCase() === name.toLowerCase());
     if (!others.length) {
       // a member of an array that gets a new unique name leaves the array
@@ -129,61 +135,74 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
       const follow = t.type === 'ImageList' ? imageListRenameCmds(form, t.name, name)
         : t.type === 'Data' || t.type === 'Adodc' ? dataSourceRenameCmds(form, t.name, name) : [];
       ide.stack.execute(follow.length ? compositeCmd('Rename', [rename, ...follow]) : rename);
-      return;
+      return true;
     }
     if (others[0].type !== t.type) return invalid();
     // a case-only rename of an array member recases the whole array (members share one name), indexes kept
     if (t.index !== null && name.toLowerCase() === t.name.toLowerCase()) {
       ide.stack.execute(compositeCmd('Rename', [t, ...others].map(c => renameCmd(form.id, c.id, name, c.index))));
-      return;
+      return true;
     }
     // Joining an existing control array is silent (as in Task 7's paste and VB6); only a new array asks.
-    const cmds: Command[] = [];
-    if (others.every(o => o.index === null)) {
-      const r = await messageBox98(doc, {
-        prompt: `You already have a control named '${others[0].name}'. Do you want to create a control array?`,
-        title: 'VibeBasic', buttons: VB_YESNO_QUESTION,
-      });
-      if (r !== vbYes) { refresh(); return; }
-      cmds.push(renameCmd(form.id, others[0].id, others[0].name, 0));
-    }
-    const used = new Set(others.every(o => o.index === null) ? [0] : others.map(o => o.index));
-    let idx = 0;
-    while (used.has(idx)) idx++;
-    cmds.push(renameCmd(form.id, t.id, others[0].name, idx));
-    ide.stack.execute(compositeCmd('Rename', cmds));
+    const newArray = others.every(o => o.index === null);
+    const joinArray = () => {
+      const cmds: Command[] = [];
+      if (newArray) cmds.push(renameCmd(form.id, others[0].id, others[0].name, 0));
+      const used = new Set(newArray ? [0] : others.map(o => o.index));
+      let idx = 0;
+      while (used.has(idx)) idx++;
+      cmds.push(renameCmd(form.id, t.id, others[0].name, idx));
+      ide.stack.execute(compositeCmd('Rename', cmds));
+      return true;
+    };
+    if (!newArray) return joinArray();
+    const stack = ide.stack, before = stack.savePoint();
+    return messageBox98(doc, {
+      prompt: `You already have a control named '${others[0].name}'. Do you want to create a control array?`,
+      title: 'VibeBasic', buttons: VB_YESNO_QUESTION,
+    }).then(answer => {
+      const now = stack.savePoint();
+      if (answer !== vbYes || ide.stack !== stack || ide.mode !== 'design' || now.state !== before.state || now.edits !== before.edits) {
+        refresh();
+        return false;
+      }
+      return joinArray();
+    });
   }
 
-  async function setModuleName(m: ModuleDef, text: string): Promise<void> {
+  function setModuleName(m: ModuleDef, text: string): CommitResult {
     const name = text.trim();
     if (!validateName(name)) return invalid();
-    if (name === m.name) { refresh(); return; }
+    if (name === m.name) { refresh(); return true; }
     const clash = ide.project.modules.some(x => x.id !== m.id && x.name.toLowerCase() === name.toLowerCase())
       || ide.project.forms.some(f => f.name.toLowerCase() === name.toLowerCase());
     if (clash) return invalid();
     ide.stack.execute(renameModuleCmd(m.id, name));
+    return true;
   }
 
-  async function setIndex(form: FormDef, t: Target, v: number | null): Promise<void> {
+  function setIndex(form: FormDef, t: Target, v: number | null): CommitResult {
     const same = form.controls.filter(c => c.id !== t.id && c.name.toLowerCase() === t.name.toLowerCase());
     // blank leaves the array only for its last member; a number must be free in the array
     if (v === null ? same.length > 0 : same.some(c => c.index === v)) return invalid();
     if (v !== t.index) ide.stack.execute(renameCmd(form.id, t.id, t.name, v)); else refresh();
+    return true;
   }
 
-  async function applyValue(form: FormDef, ts: Target[], def: PropDef, value: PropValue): Promise<void> {
-    if (def === NAME_DEF) return typeof value === 'string' ? setName(form, ts[0], value) : undefined;
+  function applyValue(form: FormDef, ts: Target[], def: PropDef, value: PropValue): CommitResult {
+    if (def === NAME_DEF) return typeof value === 'string' ? setName(form, ts[0], value) : false;
     if (def === INDEX_DEF) return setIndex(form, ts[0], value as number | null);
-    if (ts.every(t => JSON.stringify(t.props[def.name] ?? def.default) === JSON.stringify(value))) { refresh(); return; }
+    if (ts.every(t => JSON.stringify(t.props[def.name] ?? def.default) === JSON.stringify(value))) { refresh(); return true; }
     if (def.name === 'TabIndex' && typeof value === 'number' && ts.every(t => t.id !== 'form')) {
       // VB6: the others shift so that TabIndex stays unique and without gaps; a value past the last is the last
       const last = form.controls.filter(c => typeof c.props.TabIndex === 'number').length - 1;
-      if (ts.length === 1 && Math.min(value, last) === ts[0].props.TabIndex) { refresh(); return; }
+      if (ts.length === 1 && Math.min(value, last) === ts[0].props.TabIndex) { refresh(); return true; }
       const cmds = ts.map(t => tabIndexCmd(form.id, { id: t.id, index: value }));
       ide.stack.execute(cmds.length > 1 ? compositeCmd('Change TabIndex', cmds) : cmds[0]);
-      return;
+      return true;
     }
     setValue(form, ts, def, value);
+    return true;
   }
 
   /** Removes the pictures `def` of `ts` names that nothing else names, for when they are replaced or cleared (one undo step). */
@@ -194,7 +213,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
     return [...own].filter(([a, n]) => a in p.assets && a !== p.iconAsset && !assetUsedElsewhere(p, a, n)).map(([a]) => removeAssetCmd(a));
   }
 
-  async function applyText(form: FormDef, ts: Target[], def: PropDef, text: string): Promise<void> {
+  function applyText(form: FormDef, ts: Target[], def: PropDef, text: string): CommitResult {
     if (def === INDEX_DEF && text.trim() === '') return setIndex(form, ts[0], null);
     const r = parsePropertyInput(def, text);
     if (!r.ok) return invalid();
@@ -214,8 +233,16 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
   const choices = (def: PropDef): { value: PropValue; label: string }[] =>
     def.kind === 'bool' ? [{ value: true, label: 'True' }, { value: false, label: 'False' }] : (def.enumValues ?? []);
 
+  // Blur, Enter and a menu action can all reach the same edit while its dialog is open.
+  function trackDecision(result: CommitResult): CommitResult {
+    if (typeof result === 'boolean') return result;
+    const decision = result.finally(() => { if (pendingDecision === decision) pendingDecision = null; });
+    pendingDecision = decision;
+    return decision;
+  }
+
   /** Single-line text box: Enter commits, Escape restores the old value, leaving the row commits. */
-  function inlineEditor(def: PropDef, initial: string, live: () => boolean, commitText: (t: string) => void): HTMLInputElement {
+  function inlineEditor(initial: string, live: () => boolean, commitText: (t: string) => CommitResult): HTMLInputElement {
     const el = h('input', { type: 'text', class: 'pw98-editor', value: initial });
     const shown = el.value;   // as the input sanitised it (no line breaks): an untouched row never commits
     el.addEventListener('keydown', e => {
@@ -225,9 +252,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
     el.addEventListener('blur', () => { if (el.value !== shown) commitText(el.value); });
     flushEdit = () => {
       if (!live() || el.value === shown) return true;
-      const ok = (def === INDEX_DEF && el.value.trim() === '') || parsePropertyInput(def, el.value).ok;
-      commitText(el.value);
-      return ok;
+      return commitText(el.value);
     };
     return el;
   }
@@ -254,10 +279,10 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
       openActive = () => { if (live()) custom.open(); };
       return custom.focus;
     }
-    const commitText = (t: string) => { if (!live()) return; done = true; void applyText(form, ts, def, t); };
+    const commitText = (t: string) => { if (!live()) return true; done = true; return trackDecision(applyText(form, ts, def, t)); };
     const commitValue = (v: PropValue) => { if (!live()) return; done = true; void applyValue(form, ts, def, v); };
 
-    const inline = (initial: string): HTMLInputElement => inlineEditor(def, initial, live, commitText);
+    const inline = (initial: string): HTMLInputElement => inlineEditor(initial, live, commitText);
     const button = (label: string, title: string, onclick: () => void) => {
       const b = h('button', { type: 'button', class: 'pw98-btn', title }, label);
       b.addEventListener('mousedown', e => e.preventDefault());   // the row keeps the focus
@@ -278,9 +303,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
       const flush = () => {
         if (flushEdit === flush) flushEdit = null;
         if (!live() || ta.value === initial) return true;
-        const ok = parsePropertyInput(def, ta.value).ok;
-        commitText(ta.value);
-        return ok;
+        return commitText(ta.value);
       };
       flushEdit = flush;
       const fl = showFloating(cell, h('div', { class: 'pw98-popup' }, ta), {
@@ -469,7 +492,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
       const row = h('div', { class: `pw98-row${active === name ? ' selected' : ''}`, 'data-prop': name, tabindex: '-1' },
         h('div', { class: 'pw98-name' }, name), cell);
       if (active === name && name === NAME_DEF.name) {
-        focusEl = inlineEditor(NAME_DEF, m.name, live, t => { if (!live()) return; done = true; void setModuleName(m, t); });
+        focusEl = inlineEditor(m.name, live, t => { if (!live()) return true; done = true; return trackDecision(setModuleName(m, t)); });
         cell.replaceChildren(focusEl);
       } else if (active === name) {
         const combo = createCombo({ items: INSTANCING_VALUES.map(v => v.label), value: instancing.label, openOnClick: false, onChange: t => {
@@ -509,7 +532,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
   }
 
   function select(name: string): void {
-    if (flushEdit && !flushEdit()) return;   // invalid text: stay on the row (the message box restores it)
+    if (pendingDecision || (flushEdit && flushEdit() !== true)) return;   // invalid text: stay on the row (the message box restores it)
     active = name;
     wantFocus = true;
     refresh();
@@ -589,7 +612,7 @@ export function createPropertiesWindow(host: HTMLElement, ide: IdeState, opts: {
   refresh();
   return {
     refresh,
-    commitPendingEdit: () => (flushEdit ? flushEdit() : true),
+    commitPendingEdit: () => pendingDecision ?? flushEdit?.() ?? true,
     focus() {
       const el = root.querySelector<HTMLElement>('.pw98-row.selected .pw98-editor, .pw98-row.selected .cb98-input, .pw98-row.selected')
         ?? root.querySelector<HTMLElement>('.pw98-row');

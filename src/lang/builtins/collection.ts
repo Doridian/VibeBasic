@@ -30,7 +30,8 @@ export class VBCollection extends RefContainer implements VBObject {
   readonly defaultMember = 'Item';
   /** Arguments reach `callMethod` as they are (an object stays an object). */
   readonly rawArgs = true;
-  private list: Entry[] = [];
+  private readonly list: Entry[] = [];
+  private readonly keyed = new Map<string, Entry>();
 
   /** For Each. */
   items(): VBObject[] { return this.list.map(e => e.value) as VBObject[]; }
@@ -39,14 +40,15 @@ export class VBCollection extends RefContainer implements VBObject {
 
   paramNames(name: string): readonly string[] | undefined { return PARAMS[name.toLowerCase()]; }
 
-  /** 0-based position of an index or key argument; `missing` is the error for a key that is not there. */
-  private position(at: VBValue, missing: number): number {
-    if (typeof at === 'string') {
-      const k = at.toLowerCase();
-      const i = this.list.findIndex(e => e.key === k);
-      if (i < 0) throw new VBRuntimeError(missing);
-      return i;
-    }
+  private keyedEntry(key: string): Entry {
+    const entry = this.keyed.get(key.toLowerCase());
+    if (entry === undefined) throw new VBRuntimeError(5);
+    return entry;
+  }
+
+  /** 0-based position of an index or key argument. */
+  private position(at: VBValue): number {
+    if (typeof at === 'string') return this.list.indexOf(this.keyedEntry(at));
     const n = Math.round(toNumber(isObject(at) && at.defaultMember !== undefined ? at.getMember(at.defaultMember, []) : at));
     if (!(n >= 1 && n <= this.list.length)) throw new VBRuntimeError(9);
     return n - 1;
@@ -59,15 +61,17 @@ export class VBCollection extends RefContainer implements VBObject {
     if (given(key)) {
       if (typeof key !== 'string') throw new VBRuntimeError(13);
       k = key.toLowerCase();
-      if (this.list.some(e => e.key === k)) throw new VBRuntimeError(457);
+      if (this.keyed.has(k)) throw new VBRuntimeError(457);
     }
     if (given(before) && given(after)) throw new VBRuntimeError(5);
     let at = this.list.length;
-    if (given(before)) at = this.position(before, 5);
-    else if (given(after)) at = this.position(after, 5) + 1;
+    if (given(before)) at = this.position(before);
+    else if (given(after)) at = this.position(after) + 1;
     const value = item instanceof VBArray || item instanceof VBRecord ? item.clone() : item;
     this.keep(value);
-    this.list.splice(at, 0, { value, key: k });
+    const entry = { value, key: k };
+    this.list.splice(at, 0, entry);
+    if (k !== null) this.keyed.set(k, entry);
   }
 
   hasMember(name: string): boolean {
@@ -82,7 +86,7 @@ export class VBCollection extends RefContainer implements VBObject {
         return this.list.length;
       case 'item':
         if (args.length !== 1 || !given(args[0])) throw new VBRuntimeError(450);
-        return this.list[this.position(args[0], 5)].value;
+        return (typeof args[0] === 'string' ? this.keyedEntry(args[0]) : this.list[this.position(args[0])]).value;
       case '_newenum':
         if (args.length) throw new VBRuntimeError(450);
         return this;
@@ -100,10 +104,13 @@ export class VBCollection extends RefContainer implements VBObject {
         if (args.length > 4) throw new VBRuntimeError(450);
         this.add(args);
         return Empty;
-      case 'remove':
+      case 'remove': {
         if (args.length !== 1 || !given(args[0])) throw new VBRuntimeError(450);
-        this.letGo(this.list.splice(this.position(args[0], 5), 1)[0].value);
+        const [entry] = this.list.splice(this.position(args[0]), 1);
+        if (entry.key !== null) this.keyed.delete(entry.key);
+        this.letGo(entry.value);
         return Empty;
+      }
       case 'item': case 'count': case '_newenum':
         return this.getMember(name, args);
     }

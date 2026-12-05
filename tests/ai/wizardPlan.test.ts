@@ -41,9 +41,9 @@ test('parsePlan drops test cases that use unknown controls, and says so for a re
   expect(parsePlan(JSON.stringify({ ...PLAN, tests: [] })).problems[0]).toContain('no "tests"');
 });
 
-test('a test that expects one control to show two different texts cannot pass: parsePlan drops it for a repair round', () => {
+test('a test requiring two exact values for one control is dropped for a repair round', () => {
   const twice = { name: 'pause and resume', steps: [{ click: 'cmdCalc' }, { click: 'cmdCalc' }],
-    expect: [{ control: 'lblEach', shows: 'Paused' }, { control: 'LBLEACH', shows: 'Playing' }] };
+    expect: [{ control: 'lblEach', shows: 'Paused', exact: true }, { control: 'LBLEACH', shows: 'Playing', exact: true }] };
   const r = parsePlan(JSON.stringify({ ...PLAN, tests: [...PLAN.tests, twice] }));
   expect(r.plan?.tests.map(t => t.name)).toEqual(['two people', 'empty bill']);
   expect(r.problems).toHaveLength(1);
@@ -82,6 +82,14 @@ test('a plan with a GameView brings the GameView notes into the build request', 
 test('shows: text contained, or the same number', () => {
   expect(shows('Each pays: 57.50 kr', '57.50')).toBe(true);
   expect(shows('Each pays 57,5', '57.50')).toBe(true);
+  expect(shows('Balance: 120 kr', '20')).toBe(false);
+  expect(shows('Level 4', 'Lives: 4')).toBe(false);
+  expect(shows('Dose: .5', '5')).toBe(false);
+  expect(shows('Balance: 1E+20', '20')).toBe(false);
+  expect(shows('Balance: 1,234.56', '1.234')).toBe(false);
+  expect(shows('Dose: .5', '0.5')).toBe(true);
+  expect(shows('Balance: 1,234.56', '1234.56')).toBe(true);
+  expect(shows('Balance: 1.234,56', '1234.56')).toBe(true);
   expect(shows('57.5', '57.50')).toBe(true);
   expect(shows('Too HIGH!', 'too high')).toBe(true);
   expect(shows('28.75', '57.50')).toBe(false);
@@ -120,6 +128,35 @@ test('runPlanTests runs each case in a fresh hidden run: values in, clicks, then
   expect(fail.test.name).toBe('two people');
   expect(fail.got).toBe('lblEach shows "28.75"');
   expect(document.body.children).toHaveLength(0);
+});
+
+test('plan tests may check two independent substrings of one label', async () => {
+  const example = { name: 'both counters', steps: [{ click: 'cmdCalc' }],
+    expect: [{ control: 'lblEach', shows: 'Ready' }, { control: 'lblEach', shows: 'Lives' }] };
+  const parsed = parsePlan(JSON.stringify({ ...PLAN, tests: [example] }));
+  expect(parsed.problems).toEqual([]);
+  const p = tipProject('1.15');
+  p.forms[0].code = 'Private Sub cmdCalc_Click()\n    lblEach.Caption = "Ready | Lives: 3"\nEnd Sub';
+  expect(await runPlanTests(p, {} as Backend, document, parsed.plan!.tests, { pauseMs: 0 }))
+    .toEqual({ kind: 'pass', passed: 1, skipped: [] });
+});
+
+test('a ListBox test can match an item after the first 50 entries', async () => {
+  const p = tipProject('1.15');
+  const f = p.forms[0];
+  const list = newControl(f, 'ListBox', { left: 0, top: 1500 }, null);
+  list.name = 'lstItems';
+  f.controls.push(list);
+  f.code = ['Private Sub cmdCalc_Click()', '    Dim i As Integer', '    For i = 1 To 50',
+    '        lstItems.AddItem "Regular item"', '    Next',
+    '    lstItems.AddItem "Unique last item"', 'End Sub'].join('\n');
+  const cases = [{ name: 'first and last items', steps: [{ click: 'cmdCalc' }],
+    expect: [{ control: 'lstItems', shows: 'Unique last item', exact: true },
+      { control: 'lstItems', shows: 'Regular item', exact: true }] }];
+  const parsed = parsePlan(JSON.stringify({ ...PLAN, controls: [...PLAN.controls, { name: 'lstItems', type: 'ListBox' }], tests: cases }));
+  expect(parsed.problems).toEqual([]);
+  expect(await runPlanTests(p, {} as Backend, document, parsed.plan!.tests, { pauseMs: 0 }))
+    .toEqual({ kind: 'pass', passed: 1, skipped: [] });
 });
 
 test('runPlanTests leaves out a case whose control the form lacks', async () => {
@@ -176,7 +213,7 @@ test('a failed test that cannot pass is left out without asking the AI', async (
   const { p, ide, backend } = setup(['unused']);
   const trial = vi.fn(async (): Promise<Trial> => ({ kind: 'ok' }));
   const impossible: PlanTest = { name: 'pause and resume', steps: [{ click: 'cmdCalc' }, { click: 'cmdCalc' }],
-    expect: [{ control: 'lblEach', shows: 'Paused' }, { control: 'lblEach', shows: 'Playing' }] };
+    expect: [{ control: 'lblEach', shows: 'Paused', exact: true }, { control: 'lblEach', shows: 'Playing', exact: true }] };
   const runs: TestRun[] = [
     { kind: 'fail', test: impossible, got: 'lblEach shows "Playing"', passed: 0, skipped: [] },
     { kind: 'pass', passed: 2, skipped: [] },

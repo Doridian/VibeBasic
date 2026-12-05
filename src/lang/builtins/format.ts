@@ -14,7 +14,7 @@
 import { VBRuntimeError } from '../errors';
 import { plain } from '../interp/operators';
 import {
-  Null, NullT, coerce, dateFrom, dateParts, pivotYear, toBool, toNumber, toStr, validDate, type DateTextParser, type VBDate, type VBValue,
+  Null, NullT, coerce, dateDay, dateFrom, dateParts, pivotYear, toBool, toNumber, toStr, validDate, type DateTextParser, type VBDate, type VBValue,
 } from '../values';
 import { def, optInt } from './util';
 import { VBDecimal, decAbs, decDiv, decFromNumber, decMul, decSign, decText, decToNumber } from '../decimal';
@@ -70,7 +70,7 @@ export function weekdayNameOf(dow: number, long: boolean, locale: string): strin
 const dayOfWeek = (p: Parts): number => utcDate(p).getUTCDay();
 
 /** Weekday of a serial, 1 = Sunday (1899-12-30 was a Saturday). */
-export const weekdayOf = (serial: number): number => ((((Math.floor(serial) + 6) % 7) + 7) % 7) + 1;
+export const weekdayOf = (serial: number): number => ((((dateDay(serial) + 6) % 7) + 7) % 7) + 1;
 
 /** A firstdayofweek argument, 1 = Sunday; vbUseSystem (0) and omitted are Sunday. */
 export const firstDay = (v: VBValue | undefined): number => {
@@ -88,7 +88,7 @@ export const firstWeek = (v: VBValue | undefined): number => {
 
 /** The first day (serial) of week 1 of a year. */
 function weekOneStart(y: number, first: number, rule: number): number {
-  const jan1 = Math.floor(dateFrom(y, 1, 1).serial);
+  const jan1 = dateFrom(y, 1, 1).serial;
   const before = (weekdayOf(jan1) - first + 7) % 7; // days of January 1's week that are in the year before
   const later = rule === 3 ? before > 0 : rule === 2 && 7 - before < 4;
   return jan1 - before + (later ? 7 : 0);
@@ -96,7 +96,7 @@ function weekOneStart(y: number, first: number, rule: number): number {
 
 /** Week number of a serial (DatePart and Format "ww"). Days before week 1 belong to the last week of the year before. */
 export function weekOfYear(serial: number, first: number, rule: number): number {
-  const day = Math.floor(serial);
+  const day = dateDay(serial);
   const { y } = dateParts(serial);
   const start = weekOneStart(y, first, rule);
   return Math.floor((day - (day < start ? weekOneStart(y - 1, first, rule) : start)) / 7) + 1;

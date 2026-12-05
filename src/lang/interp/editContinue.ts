@@ -1,6 +1,6 @@
 // Edit and Continue: matching edited code with the running code (pure helpers), and applying it in break mode (plan, then
 // commit, so nothing is half-applied).
-import type { ModuleAst, ProcDecl, Stmt, VarDecl, VBTypeName } from '../ast';
+import { argNames, type ModuleAst, type ProcDecl, type Stmt, type VarDecl, type VBTypeName } from '../ast';
 import { compileProblems } from '../compileCheck';
 import { VBRuntimeError, VBSyntaxError } from '../errors';
 import { parseModule } from '../parser';
@@ -14,7 +14,12 @@ const LINE_KEYS = new Set(['line', 'endLine', 'nextLine', 'col']);
 
 /** A deep copy of an AST value without line/column fields, so comparisons ignore positions. */
 export function stripLines(x: unknown): unknown {
-  return JSON.parse(JSON.stringify(x, (k, v) => (LINE_KEYS.has(k) ? undefined : v)));
+  return JSON.parse(JSON.stringify(x, (k, v) => {
+    if (LINE_KEYS.has(k)) return undefined;
+    // JSON ignores non-index properties of arrays, including the labels in an argument list.
+    const names = Array.isArray(v) ? argNames(v) : undefined;
+    return names ? { args: [...v], names } : v;
+  }));
 }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(stripLines(a)) === JSON.stringify(stripLines(b));
@@ -23,19 +28,98 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(stripLines(a)) 
 export function lineMap(oldText: string, newText: string): (oldLine: number) => number | null {
   const a = oldText.split(/\r?\n/).map(s => s.trimEnd());
   const b = newText.split(/\r?\n/).map(s => s.trimEnd());
-  const n = a.length, m = b.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const map = new Map<number, number>();
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) { map.set(i + 1, j + 1); i++; j++; }
-    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
-    else j++;
+  const map = new Uint32Array(a.length + 1);
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {
+    prefix++;
+    map[prefix] = prefix;
   }
-  return (oldLine: number) => map.get(oldLine) ?? null;
+  if (prefix < a.length && prefix < b.length && !mapSmallEdit(a, b, prefix, map))
+    mapWideEdit(a, b, prefix, a.length, prefix, b.length, map);
+  return (oldLine: number) => map[oldLine] || null;
+}
+
+// The Myers search follows matching lines between edits, so the cost depends on how many
+// lines changed, even if they are far apart. Cap the saved history at this many edits.
+const MAX_EDIT_STEPS = 128;
+
+/** Maps a small edit using frontiers from the end of the file, furthest old-line offsets for each edit count and diagonal. */
+function mapSmallEdit(a: string[], b: string[], start: number, map: Uint32Array): boolean {
+  const n = a.length - start, m = b.length - start;
+  if (Math.abs(n - m) > MAX_EDIT_STEPS) return false;
+  const offset = MAX_EDIT_STEPS + 1;
+  const makeFrontier = () => new Int32Array(2 * offset + 1).fill(-1);
+  const history: Int32Array[] = [];
+  let prev = makeFrontier();
+  prev[offset + 1] = 0;
+  for (let edits = 0; edits <= MAX_EDIT_STEPS; edits++) {
+    const frontier = makeFrontier();
+    history.push(frontier);
+    for (let diagonal = -edits; diagonal <= edits; diagonal += 2) {
+      const k = offset + diagonal;
+      const insert = diagonal === -edits || (diagonal !== edits && prev[k - 1] < prev[k + 1]);
+      let x = insert ? prev[k + 1] : prev[k - 1] + 1;
+      let y = x - diagonal;
+      while (x < n && y < m && a[a.length - 1 - x] === b[b.length - 1 - y]) { x++; y++; }
+      frontier[k] = x;
+      if (x >= n && y >= m) {
+        // Walk forwards. Equal lines match first. On a mismatch, prefer deleting an old line
+        // when the reverse frontier shows a shortest path still reaches the end after the deletion.
+        let i = start, j = start, remaining = edits;
+        while (i < a.length && j < b.length) {
+          if (a[i] === b[j]) { map[++i] = ++j; continue; }
+          const afterDelete = (a.length - i - 1) - (b.length - j);
+          if (history[--remaining][offset + afterDelete] >= a.length - i - 1) i++;
+          else j++;
+        }
+        return true;
+      }
+    }
+    prev = frontier;
+  }
+  return false;
+}
+
+/** Where the preferred LCS path first reaches the given old line, using only two rows. */
+function middleColumn(a: string[], b: string[], i0: number, i1: number, j0: number, j1: number, middle: number): number {
+  const width = j1 - j0 + 1;
+  let row = new Uint32Array(width), below = new Uint32Array(width);
+  let cross = new Uint32Array(width), belowCross = new Uint32Array(width);
+  for (let i = i1 - 1; i >= i0; i--) {
+    cross[width - 1] = width - 1;
+    for (let j = width - 2; j >= 0; j--) {
+      if (a[i] === b[j0 + j]) {
+        row[j] = 1 + below[j + 1];
+        cross[j] = belowCross[j + 1];
+      } else if (below[j] >= row[j + 1]) {
+        row[j] = below[j];
+        cross[j] = belowCross[j];
+      } else {
+        row[j] = row[j + 1];
+        cross[j] = cross[j + 1];
+      }
+    }
+    if (i === middle) for (let j = 0; j < width; j++) cross[j] = j;
+    [row, below] = [below, row];
+    [cross, belowCross] = [belowCross, cross];
+  }
+  return j0 + belowCross[0];
+}
+
+/** Splits a large rewrite along the same LCS path without allocating the full table. */
+function mapWideEdit(a: string[], b: string[], i0: number, i1: number, j0: number, j1: number, map: Uint32Array): void {
+  while (i0 < i1 && j0 < j1 && a[i0] === b[j0]) map[++i0] = ++j0;
+  if (i0 === i1 || j0 === j1) return;
+  if (i1 - i0 === 1) {
+    for (let j = j0; j < j1; j++) {
+      if (a[i0] === b[j]) { map[i0 + 1] = j + 1; break; }
+    }
+    return;
+  }
+  const middle = i0 + Math.floor((i1 - i0) / 2);
+  const column = middleColumn(a, b, i0, i1, j0, j1, middle);
+  mapWideEdit(a, b, i0, middle, j0, column, map);
+  mapWideEdit(a, b, middle, i1, column, j1, map);
 }
 
 /** Like `lineMap`, but a deleted or changed line maps to the line after the nearest line above it that was kept. */

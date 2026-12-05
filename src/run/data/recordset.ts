@@ -16,7 +16,7 @@
 import type { OutSlot, VBObject } from '../../lang/host';
 import { VBRuntimeError } from '../../lang/errors';
 import { Empty, EmptyT, Nothing, NothingT, Null, NullT, VBArray, coerce, compare, isObject, toNumber, toStr, type VBValue } from '../../lang/values';
-import type { DbValue } from '../../backend/backend';
+import type { DbQueryResult, DbValue } from '../../backend/backend';
 import type { DbConnection } from './dbSession';
 import { compileCriteria } from './criteria';
 import { fieldKind, fieldSize, fieldTypeNumber, sameDb, toDb, toVB, type FieldKind } from './dbValues';
@@ -37,7 +37,7 @@ export interface RecordsetOwner {
 }
 
 export interface Column { name: string; decl: string; kind: FieldKind; /** The table column it writes to; null: not updatable. */ target: string | null }
-interface Row { rowid: number | null; bm: number; values: DbValue[] }
+interface Row { rowid: string | null; bm: number; values: DbValue[] }
 
 const ROWID = '__vbrowid';
 let bookmarkSeq = 0;
@@ -62,6 +62,7 @@ export function adoKind(t: number): FieldKind {
 }
 
 const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+const quoteText = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 /** `[Order Details]`, `"x"` or `` `x` `` without the quotes. */
 const unquote = (s: string): string => (/^\[.*\]$|^".*"$|^`.*`$/s.test(s) ? s.slice(1, -1) : s);
 
@@ -71,21 +72,67 @@ const SIMPLE_SELECT = new RegExp(
   String.raw`^\s*select\s+(?!distinct\b|all\b)([\s\S]+?)\s+from\s+(${IDENT})(?:\s+(?:as\s+)?(?!(?:where|order|limit|group|join|inner|left|right|cross|natural|union|having)\b)([\p{L}_][\p{L}\p{N}_]*))?\s*((?:where|order\s+by|limit)\b[\s\S]*)?;?\s*$`, 'iu');
 const AGGREGATE = /\b(count|sum|avg|min|max|total|group_concat)\s*\(|\bgroup\s+by\b|\bunion\b|\bjoin\b/i;
 
+interface RowIdentity { table: string; id: string; valid: string }
+
+function hiddenRowid(identity: RowIdentity, qualifier: string): string {
+  return `CASE WHEN ${identity.valid} THEN CAST(${qualifier}.${identity.id} AS TEXT) END AS ${ROWID}`;
+}
+
 /** How a RecordSource is read: the SQL, and the table that SQL can write to (with the rowid added) when there is one. */
-export function plan(source: string, commandType = 8): { sql: string; withRowid: string | null; table: string | null } {
+export function plan(source: string, commandType = 8): { sql: string; withRowid: ((identity: RowIdentity) => string) | null; table: string | null } {
   const s = source.trim().replace(/;\s*$/, '');
   const isTable = commandType === 2 || (commandType !== 1 && !SQL_START.test(s));
   if (isTable) {
     const t = unquote(s);
-    return { sql: `SELECT * FROM ${quoteIdent(t)}`, withRowid: `SELECT rowid AS ${ROWID}, * FROM ${quoteIdent(t)}`, table: t };
+    return { sql: `SELECT * FROM ${quoteIdent(t)}`, withRowid: identity => `SELECT *, ${hiddenRowid(identity, quoteIdent(t))} FROM ${identity.table}`, table: t };
   }
   const m = SIMPLE_SELECT.exec(s);
   if (!m || AGGREGATE.test(s)) return { sql: s, withRowid: null, table: null };
-  const [, , tableTok, alias, rest] = m;
-  const fromAt = s.length - (rest?.length ?? 0);
-  const head = s.slice(0, fromAt);
-  const rewritten = head.replace(/^\s*select\s+/i, `SELECT ${alias ?? tableTok}.rowid AS ${ROWID}, `) + (rest ?? '');
-  return { sql: s, withRowid: rewritten, table: unquote(tableTok) };
+  const [, fields, tableTok, alias] = m;
+  // Append the private column so ORDER BY ordinals still refer to the original fields.
+  const end = /^select\s+/i.exec(s)![0].length + fields.length;
+  const from = s.slice(end);
+  const tail = from.slice(/^\s+from\s+/i.exec(from)![0].length + tableTok.length);
+  return { sql: s, withRowid: identity => `${s.slice(0, end)}\n, ${hiddenRowid(identity, alias ?? tableTok)} FROM ${identity.table}${tail}`, table: unquote(tableTok) };
+}
+
+/** Resolve the same table as an unqualified FROM (temp, main, then attachments in order).
+ * table_xinfo includes generated columns, which can shadow a rowid spelling too. */
+async function tableIdentity(conn: DbConnection, table: string) {
+  const info = await conn.query(`WITH source AS (
+    SELECT t.* FROM pragma_table_list(?) AS t JOIN pragma_database_list AS d ON d.name = t.schema
+    ORDER BY t.schema = 'temp' DESC, d.seq LIMIT 1
+  )
+  SELECT x.name, x.hidden, x.pk, x.type, s.schema FROM source AS s, pragma_table_xinfo(s.name, s.schema) AS x
+  WHERE s.type = 'table' AND s.wr = 0`, [table]);
+  if (!info.rows.length) return null;
+  const names = new Set(info.rows.map(([name]) => String(name).toLowerCase()));
+  let id = ['rowid', '_rowid_', 'oid'].find(name => !names.has(name));
+  const implicit = id !== undefined;
+  if (!id) {
+    // An INTEGER PRIMARY KEY alias has no PK index. The inline PRIMARY KEY DESC exception does.
+    const pk = info.rows.filter(r => r[2] !== 0);
+    if (pk.length !== 1 || String(pk[0][3]).toUpperCase() !== 'INTEGER') return null;
+    const indexes = await conn.query("SELECT 1 FROM pragma_index_list(?, ?) WHERE origin = 'pk'", [table, pk[0][4]]);
+    if (indexes.rows.length) return null;
+    id = String(pk[0][0]);
+  }
+  const targets = new Map(info.rows.filter(r => r[1] === 0).map(([name]) => [String(name).toLowerCase(), String(name)]));
+  const schema = String(info.rows[0][4]);
+  // Check the spelling inside each read/write statement, under the same SQLite schema snapshot.
+  // An ALTER on another connection can turn an implicit alias into an ordinary nonunique column.
+  const column = `SELECT 1 FROM pragma_table_xinfo(t.name, t.schema) AS x WHERE x.name = ${quoteText(id)} COLLATE NOCASE`;
+  const matches = implicit ? `NOT EXISTS (${column})` : `EXISTS (${column} AND x.pk = 1 AND upper(x.type) = 'INTEGER')
+    AND NOT EXISTS (SELECT 1 FROM pragma_index_list(t.name, t.schema) AS i WHERE i.origin = 'pk')`;
+  const valid = `EXISTS (SELECT 1 FROM pragma_table_list(${quoteText(table)}) AS t
+    WHERE t.schema = ${quoteText(schema)} AND t.type = 'table' AND t.wr = 0 AND ${matches})`;
+  return { identity: { id: quoteIdent(id), table: `${quoteIdent(schema)}.${quoteIdent(table)}`, valid }, targets };
+}
+
+const staleRow = (): VBRuntimeError => new VBRuntimeError(3167, 'The record or its row identity is no longer available. Requery the recordset.');
+function exactRowid(value: DbValue | undefined): string {
+  if (typeof value !== 'string') throw staleRow();
+  return value;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -228,7 +275,7 @@ export class RecordsetObject implements VBObject {
   private closed = false;
   table: string | null = null;
   readOnly: boolean;
-  private sql = '';
+  private rowIdentity: RowIdentity | null = null;
   private readonly fields = new FieldsObject(this);
   owner: RecordsetOwner | undefined;
 
@@ -271,29 +318,32 @@ export class RecordsetObject implements VBObject {
     const p = plan(this.source, this.opts.commandType);
     const params = this.opts.params ?? [];
     let res = null;
-    if (p.withRowid) {
-      try { res = await this.conn.query(p.withRowid, params); } catch { res = null; }
+    let targets = new Map<string, string>();
+    this.rowIdentity = null;
+    if (p.table && p.withRowid) {
+      try {
+        const source = await tableIdentity(this.conn, p.table);
+        if (source) {
+          const result = await this.conn.query(p.withRowid(source.identity), params);
+          if (result.columns.at(-1) === ROWID && result.rows.every(row => typeof row.at(-1) === 'string')) {
+            res = result;
+            this.rowIdentity = source.identity;
+            targets = source.targets;
+          }
+        }
+      } catch { /* Read the original source if its identity cannot be established. */ }
     }
-    let writable = res !== null;
+    const writable = res !== null;
     if (!res) res = await this.conn.query(p.sql, params);
-    this.sql = writable ? p.withRowid! : p.sql;
     this.table = writable ? p.table : null;
     if (!writable) this.readOnly = true;
-    let targets = new Map<string, string>();
-    if (writable && this.table) {
-      try {
-        const info = await this.conn.query(`PRAGMA table_info(${quoteIdent(this.table)})`);
-        const ni = info.columns.indexOf('name');
-        targets = new Map(info.rows.map(r => [String(r[ni]).toLowerCase(), String(r[ni])]));
-      } catch { writable = false; this.readOnly = true; }
-    }
-    const skip = res.columns[0] === ROWID ? 1 : 0;
-    this.columns = res.columns.slice(skip).map((name, i) => {
-      const decl = res!.types[i + skip] ?? '';
+    const count = res.columns.length - (writable ? 1 : 0);
+    this.columns = res.columns.slice(0, count).map((name, i) => {
+      const decl = res!.types[i] ?? '';
       return { name, decl, kind: fieldKind(decl), target: targets.get(name.toLowerCase()) ?? null };
     });
     const all = this.maxRecords > 0 ? res.rows.slice(0, this.maxRecords) : res.rows;
-    this.base = all.map(r => ({ rowid: skip ? Number(r[0]) : null, bm: ++bookmarkSeq, values: r.slice(skip) }));
+    this.base = all.map(r => ({ rowid: writable ? exactRowid(r[count]) : null, bm: ++bookmarkSeq, values: r.slice(0, count) }));
     this.editMode = 0;
     this.buffer.clear();
     this.applyView(false);
@@ -371,7 +421,7 @@ export class RecordsetObject implements VBObject {
     this.checkOpen();
     if (args.length > 1) throw new VBRuntimeError(450);
     const c = new RecordsetObject(this.db, this.src, { ...this.opts, owner: undefined });
-    Object.assign(c, { columns: this.columns, base: this.base, table: this.table, sql: this.sql, memory: this.memory, cursorType: this.cursorType,
+    Object.assign(c, { columns: this.columns, base: this.base, table: this.table, rowIdentity: this.rowIdentity, memory: this.memory, cursorType: this.cursorType,
       lockType: this.lockType, cursorLocation: this.cursorLocation });
     c.readOnly = this.readOnly || (given(args[0]) && toNumber(args[0]) === 1);
     c.applyView(false);
@@ -536,13 +586,15 @@ export class RecordsetObject implements VBObject {
   // -- writing ------------------------------------------------------------------------------------------------------
 
   /** The record as stored, read again by its rowid, in this recordset's column order. */
-  private async refetch(rowid: number, old: DbValue[] | null): Promise<DbValue[]> {
-    const res = await this.conn.query(`SELECT * FROM ${quoteIdent(this.table!)} WHERE rowid = ?`, [rowid]);
-    const row = res.rows[0];
-    if (!row) return old ?? this.columns.map(() => null);
+  private async refetch(rowid: string, returned: DbQueryResult, old: DbValue[] | null): Promise<DbValue[]> {
+    const { table, id, valid } = this.rowIdentity!;
+    // RETURNING captured the row before any AFTER triggers. Prefer the current row if still identifiable.
+    const refreshed = await this.conn.query(`SELECT * FROM ${table} WHERE ${id} = ? AND ${valid}`, [rowid]).catch(() => null);
+    const row = refreshed?.rows[0] ?? returned.rows[0].slice(1);
+    const columns = refreshed?.rows.length ? refreshed.columns : returned.columns.slice(1);
     return this.columns.map((c, i) => {
       if (c.target === null) return old?.[i] ?? null;
-      const k = res.columns.findIndex(n => n.toLowerCase() === c.target!.toLowerCase());
+      const k = columns.findIndex(n => n.toLowerCase() === c.target!.toLowerCase());
       return k >= 0 ? row[k] : old?.[i] ?? null;
     });
   }
@@ -580,22 +632,25 @@ export class RecordsetObject implements VBObject {
   }
 
   private async commitSql(entries: [number, DbValue][]): Promise<void> {
-    const t = quoteIdent(this.table!);
+    const { table, id, valid } = this.rowIdentity!;
+    const returning = `RETURNING CAST(${id} AS TEXT), *`;
     if (this.editMode === 2) {
-      const sql = entries.length
-        ? `INSERT INTO ${t} (${entries.map(([i]) => quoteIdent(this.columns[i].target!)).join(', ')}) VALUES (${entries.map(() => '?').join(', ')})`
-        : `INSERT INTO ${t} DEFAULT VALUES`;
-      const r = await this.conn.execute(sql, entries.map(([, v]) => v));
-      this.addRow({ rowid: r.lastInsertRowid, bm: ++bookmarkSeq, values: await this.refetch(r.lastInsertRowid, null) });
+      // Inserting NULL into the rowid assigns a new id while all declared fields take their defaults.
+      const fields = entries.length ? entries.map(([i]) => quoteIdent(this.columns[i].target!)).join(', ') : id;
+      const values = entries.length ? entries.map(() => '?').join(', ') : 'NULL';
+      const sql = `INSERT INTO ${table} (${fields}) SELECT ${values} WHERE ${valid}`;
+      const result = await this.conn.query(`${sql} ${returning}`, entries.map(([, v]) => v));
+      const rowid = exactRowid(result.rows[0]?.[0]);
+      this.addRow({ rowid, bm: ++bookmarkSeq, values: await this.refetch(rowid, result, null) });
     } else if (this.editMode === 1) {
       const row = this.current();
       const changed = entries.filter(([i, v]) => !sameDb(row.values[i], v));
       if (changed.length) {
-        const result = await this.conn.query(`UPDATE ${t} SET ${changed.map(([i]) => `${quoteIdent(this.columns[i].target!)} = ?`).join(', ')} WHERE rowid = ? RETURNING rowid`,
+        const result = await this.conn.query(`UPDATE ${table} SET ${changed.map(([i]) => `${quoteIdent(this.columns[i].target!)} = ?`).join(', ')} WHERE ${id} = ? AND ${valid} ${returning}`,
           [...changed.map(([, v]) => v), row.rowid]);
         // SQLite aliases an INTEGER PRIMARY KEY to rowid, so editing that field can move the row.
-        if (result.rows.length) row.rowid = Number(result.rows[0][0]);
-        row.values = await this.refetch(row.rowid!, row.values);
+        row.rowid = exactRowid(result.rows[0]?.[0]);
+        row.values = await this.refetch(row.rowid, result, row.values);
       }
       this.lastModified = row.bm;
     }
@@ -919,9 +974,13 @@ export class RecordsetObject implements VBObject {
     this.checkWritable();
     const row = this.current();
     if (this.owner && !(await this.owner.before(this, ACT.delete))) return;
+    if (!this.memory) {
+      const { table, id, valid } = this.rowIdentity!;
+      const result = await this.conn.execute(`DELETE FROM ${table} WHERE ${id} = ? AND ${valid}`, [row.rowid]);
+      if (!result.rowsAffected) throw staleRow();
+    }
     this.editMode = 0;
     this.buffer.clear();
-    if (!this.memory) await this.conn.execute(`DELETE FROM ${quoteIdent(this.table!)} WHERE rowid = ?`, [row.rowid]);
     const b = this.base.indexOf(row);
     if (b >= 0) this.base.splice(b, 1);
     const i = this.rows.indexOf(row);

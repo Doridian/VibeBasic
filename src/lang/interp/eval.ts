@@ -3,7 +3,7 @@
 // Everything that can run user code is a generator (`Gen<T>`, see driver.ts):
 // a procedure call yields a SubCall, a host promise is yielded as-is.
 
-import { argNames, type BinaryExpr, type CallOrIndex, type Expr, type MemberExpr, type MissingArg, type NameExpr, type Param, type TypeSuffix, type UnaryExpr, type VBTypeName } from '../ast';
+import { argNames, argumentIndex, type BinaryExpr, type CallOrIndex, type Expr, type MemberExpr, type MissingArg, type NameExpr, type Param, type TypeSuffix, type UnaryExpr, type VBTypeName } from '../ast';
 import { VBRuntimeError } from '../errors';
 import { BUILTINS, CONSTANTS } from '../builtins';
 import { BUILTIN_CLASSES } from '../builtins/collection';
@@ -948,8 +948,7 @@ export function* callProc(f: Frame, ref: ProcRef, args: (Expr | MissingArg)[], i
 export function positional(args: (Expr | MissingArg)[], names: (string | undefined)[], params: readonly string[]): (Expr | MissingArg)[] {
   const out: (Expr | MissingArg | undefined)[] = [];
   for (let i = 0; i < args.length; i++) {
-    const n = names[i];
-    const at = n === undefined ? i : params.findIndex(p => lc(p) === lc(n));
+    const at = argumentIndex(i, names[i], params);
     if (at < 0) throw new VBRuntimeError(448);
     if (out[at] !== undefined) throw compileError('Named argument already specified');
     out[at] = args[i];

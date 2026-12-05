@@ -21,6 +21,54 @@ async function run(src: string | SourceModule[], proc = 'Main', host = new TestH
 
 const lines = (...l: string[]) => l.join('\n');
 
+
+test('ReDim changes a Variant array element type without Preserve', async () => {
+  expect(await run(lines(
+    'Sub Main()',
+    '  Dim a As Variant',
+    '  ReDim a(1) As Integer',
+    '  a(0) = 42',
+    '  ReDim a(1) As String',
+    '  Debug.Print TypeName(a); "|" & a(0)',
+    '  a(0) = "hello"',
+    '  ReDim Preserve a(2)',
+    '  Debug.Print a(0)',
+    'End Sub',
+  ))).toEqual(['String()|', 'hello']);
+});
+
+test('Like matches empty bracket lists as zero characters', async () => {
+  expect(await run(lines('Sub Main()', '  Debug.Print "" Like "[]"; "ab" Like "a[]b"; "x" Like "[]"', 'End Sub')))
+    .toEqual(['TrueTrueFalse']);
+});
+
+test('Like reports error 93 for a descending range', async () => {
+  expect(await run(lines(
+    'Sub Main()', '  On Error Resume Next',
+    '  Debug.Print "B" Like "[Z-A]"',
+    '  Debug.Print Err.Number',
+    'End Sub',
+  ))).toEqual([' 93 ']);
+});
+
+test('retains keyed Collection ordering and lookups after many appends and positional edits', async () => {
+  expect(await run(lines(
+    'Sub Main()',
+    '  Dim c As New Collection, i As Long',
+    '  For i = 1 To 40000',
+    '    c.Add i, "item" & i',
+    '  Next',
+    '  c.Add "inserted", "new", Before:="ITEM2"',
+    '  c.Remove 3',
+    '  c.Add "reused", "item2", After:="new"',
+    '  Debug.Print c.Count; c(2); "|"; c("ITEM2"); "|"; c(40001)',
+    '  On Error Resume Next',
+    '  c.Add "duplicate", "ITEM2"',
+    '  Debug.Print Err.Number',
+    'End Sub',
+  ))).toEqual([' 40001 inserted|reused| 40000 ', ' 457 ']);
+});
+
 describe('driver', () => {
   test('long loops yield to the event loop every sliceSize statements', async () => {
     const src = lines('Sub Main()', '  Dim i As Long, s As Long', '  For i = 1 To 5000', '    s = s + i', '  Next', '  Debug.Print s', 'End Sub');

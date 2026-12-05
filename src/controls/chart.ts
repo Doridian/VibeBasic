@@ -32,10 +32,21 @@ const clip = (t: string, n: number): string => (t.length > n ? `${t.slice(0, Mat
 export function msChart(c: Ctx): Renderer {
   let root: HTMLElement;
   let selected: string | null = null;
+  let selectedMark: SVGElement | null = null;
 
   const model = (): ChartModel => decodeChart(c.list('ChartLines')) ?? sampleChart(Math.max(1, c.num('RowCount')), Math.max(1, c.num('ColumnCount')));
 
+  const mark = (e: SVGElement, series: number, point: number): SVGElement => {
+    e.setAttribute('data-series', String(series + 1));
+    e.setAttribute('data-point', String(point + 1));
+    if (selected === `${series + 1}.${point + 1}`) {
+      selectedMark = e;
+      e.classList.add('ch-sel');
+    }
+    return e;
+  };
   function paint(): void {
+    selectedMark = null;
     const td = CONTROL_TYPES.MSChart;
     const W = Math.max(40, twipsToPx(typeof c.props.Width === 'number' && c.props.Width > 0 ? c.props.Width : td.defaultWidth));
     const H = Math.max(30, twipsToPx(typeof c.props.Height === 'number' && c.props.Height > 0 ? c.props.Height : td.defaultHeight));
@@ -99,12 +110,6 @@ export function msChart(c: Ctx): Renderer {
         for (const t of xs.ticks) svg.append(s('text', { class: 'ch-xtick', x: px0 + ((t - xs.min) / (xs.max - xs.min)) * pw, y: py1 + FONT + 3, 'text-anchor': 'middle' }, tickText(t)));
       }
 
-      const mark = (e: SVGElement, series: number, point: number): SVGElement => {
-        e.setAttribute('data-series', String(series + 1));
-        e.setAttribute('data-point', String(point + 1));
-        if (selected === `${series + 1}.${point + 1}`) e.classList.add('ch-sel');
-        return e;
-      };
       if (kind === 'bar') {
         const segs = barSegments(m, stacking);
         const shadows = s('g', { class: 'ch-shadows' }), bars = s('g', { class: 'ch-bars' });
@@ -162,12 +167,10 @@ export function msChart(c: Ctx): Renderer {
       let a = -90;
       sweeps.forEach((sw, row) => {
         if (sw <= 0) return;
-        const sel = selected === `${col + 1}.${row + 1}`;
-        const slice = s('path', {
-          class: `ch-slice${sel ? ' ch-sel' : ''}`, d: slicePath(x, y, r, a, a + sw), fill: seriesColor(row), stroke: '#000',
-          'data-series': col + 1, 'data-point': row + 1, 'data-sweep': Math.round(sw * 1e4) / 1e4,
-        });
-        g.append(slice);
+        g.append(mark(s('path', {
+          class: 'ch-slice', d: slicePath(x, y, r, a, a + sw), fill: seriesColor(row), stroke: '#000',
+          'data-sweep': Math.round(sw * 1e4) / 1e4,
+        }), col, row));
         a += sw;
       });
       g.append(s('text', { class: 'ch-pie-label', x: f(x), y: f(y + r + FONT + 2), 'text-anchor': 'middle' }, clip(m.colLabels[col], Math.floor((cw - 4) / TEXT_W))));
@@ -186,7 +189,11 @@ export function msChart(c: Ctx): Renderer {
         if (!t || !root.contains(t) || !c.bool('AllowSelections') || root.getAttribute('aria-disabled') === 'true') return;
         const series = Number(t.getAttribute('data-series')), point = Number(t.getAttribute('data-point'));
         selected = `${series}.${point}`;
-        paint();
+        if (selectedMark !== t) {
+          selectedMark?.classList.remove('ch-sel');
+          t.classList.add('ch-sel');
+          selectedMark = t;
+        }
         c.fire('vbpointselect', { series, point, flags: 0 });
       });
     },

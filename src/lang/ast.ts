@@ -49,6 +49,13 @@ export interface TypeOfExpr { kind: 'typeOf'; object: Expr; typeName: string; li
 export type ArgList = (Expr | MissingArg)[] & { names?: (string | undefined)[] };
 /** The names of a call's named arguments, or undefined when it has none. */
 export const argNames = (args: (Expr | MissingArg)[]): (string | undefined)[] | undefined => (args as ArgList).names;
+
+/** Parameter slot for a supplied argument. A named argument cannot target a ParamArray. */
+export function argumentIndex(index: number, name: string | undefined, params: readonly string[]): number {
+  if (name === undefined) return index;
+  const lower = name.toLowerCase();
+  return params.findIndex(p => p.toLowerCase() === lower);
+}
 /*
  * `paren` on a name, member, call/index or With member: the expression was written in its own parentheses (`Foo (x)`,
  * `Call Foo((x))`). It is then a value, never a variable: a ByRef parameter gets a copy.

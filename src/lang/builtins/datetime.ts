@@ -5,7 +5,7 @@
 
 import { VBRuntimeError } from '../errors';
 import { plain } from '../interp/operators';
-import { Null, coerce, dateFrom, dateParts, toSingle, toStr, type VBDate, type VBValue } from '../values';
+import { Null, coerce, dateDay, dateFrom, dateFromDays, dateParts, dateTimeFraction, dateToDays, toSingle, toStr, type VBDate, type VBValue } from '../values';
 import { firstDay, firstWeek, monthName, weekOfYear, weekdayNameOf, weekdayOf } from './format';
 import { def, intArg, isNullV } from './util';
 
@@ -58,11 +58,10 @@ function fullYear(y: number): number {
 
 def('DateSerial', 3, 3, a => dateFrom(fullYear(intArg(a[0])), intArg(a[1]), intArg(a[2])));
 def('TimeSerial', 3, 3, a => date(dateFrom(1899, 12, 30, intArg(a[0]), intArg(a[1]), intArg(a[2])).serial));
-def('DateValue', 1, 1, a => (isNullV(plain(a[0])) ? Null : date(Math.floor(serialOf(a[0])))));
+def('DateValue', 1, 1, a => (isNullV(plain(a[0])) ? Null : date(dateDay(serialOf(a[0])))));
 def('TimeValue', 1, 1, a => {
   if (isNullV(plain(a[0]))) return Null;
-  const s = serialOf(a[0]);
-  return date(s - Math.floor(s));
+  return date(dateTimeFraction(serialOf(a[0])));
 });
 
 // ---- DateAdd / DateDiff / DatePart ----
@@ -94,20 +93,21 @@ def('DateAdd', 3, 3, a => {
   if (isNullV(plain(a[2]))) return Null;
   const n = intArg(plain(a[1])); // VB rounds the number argument
   const s = serialOf(a[2]);
+  const days = dateToDays(s);
   switch (iv) {
     case 'yyyy': return addMonths(s, n * 12);
     case 'q': return addMonths(s, n * 3);
     case 'm': return addMonths(s, n);
-    case 'y': case 'd': case 'w': return date(s + n);
-    case 'ww': return date(s + n * 7);
-    case 'h': return date(s + n / 24);
-    case 'n': return date(s + n / 1440);
-    case 's': return date(s + n / 86400);
+    case 'y': case 'd': case 'w': return dateFromDays(days + n);
+    case 'ww': return dateFromDays(days + n * 7);
+    case 'h': return dateFromDays(days + n / 24);
+    case 'n': return dateFromDays(days + n / 1440);
+    case 's': return dateFromDays(days + n / 86400);
   }
 });
 
 /** Whole seconds since the epoch day, so boundary counts are exact. */
-const secondsOf = (serial: number): number => Math.round(serial * 86400);
+const secondsOf = (serial: number): number => Math.round(dateToDays(serial) * 86400);
 
 def('DateDiff', 3, 5, a => {
   const iv = interval(a[0]);
@@ -121,9 +121,9 @@ def('DateDiff', 3, 5, a => {
     case 'yyyy': return p2.y - p1.y;
     case 'q': return (p2.y * 4 + Math.floor((p2.m - 1) / 3)) - (p1.y * 4 + Math.floor((p1.m - 1) / 3));
     case 'm': return (p2.y - p1.y) * 12 + (p2.m - p1.m);
-    case 'y': case 'd': return Math.floor(s2) - Math.floor(s1);
-    case 'w': return Math.trunc((Math.floor(s2) - Math.floor(s1)) / 7);
-    case 'ww': return Math.floor((Math.floor(s2) - first) / 7) - Math.floor((Math.floor(s1) - first) / 7);
+    case 'y': case 'd': return dateDay(s2) - dateDay(s1);
+    case 'w': return Math.trunc((dateDay(s2) - dateDay(s1)) / 7);
+    case 'ww': return Math.floor((dateDay(s2) - first) / 7) - Math.floor((dateDay(s1) - first) / 7);
     case 'h': return Math.floor(secondsOf(s2) / 3600) - Math.floor(secondsOf(s1) / 3600);
     case 'n': return Math.floor(secondsOf(s2) / 60) - Math.floor(secondsOf(s1) / 60);
     case 's': return secondsOf(s2) - secondsOf(s1);
@@ -137,8 +137,8 @@ def('DatePart', 2, 4, a => {
   const p = dateParts(s);
   const first = firstDay(a[2]);
   const rule = firstWeek(a[3]);
-  const jan1 = Math.floor(dateFrom(p.y, 1, 1).serial);
-  const doy = Math.floor(s) - jan1 + 1;
+  const jan1 = dateFrom(p.y, 1, 1).serial;
+  const doy = dateDay(s) - jan1 + 1;
   switch (iv) {
     case 'yyyy': return p.y;
     case 'q': return Math.ceil(p.m / 3);
