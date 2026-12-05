@@ -58,6 +58,25 @@ function eventText(names: string[]): string[] {
   return out;
 }
 
+/** How to program a GameView: sent with the project context when a form has one (not in the system prompt: its budget). */
+export const GAME_NOTES = (
+  ' A GameView is VibeBasic\'s 2D game control (the best choice for any game or animation): everything is in pixels (x right, y down, angles in degrees clockwise from 3 o\'clock),'
+    + ' never twips (Game1.Width is twips, the game is not); ScreenWidth / ScreenHeight (pixels such as 800 x 600; 0 = the control\'s size in pixels) fix the coordinate system and the control scales it. Never use Cls, Line, PSet, Timer controls or a game loop for it:'
+    + ' the control keeps the sprites, moves them and draws them, and raises Game1_Tick(ByVal DeltaTime As Single) about 60 times a second.'
+    + ' Set s = Game1.AddSprite("name", look, x, y) returns a Sprite (Dim s As Sprite); look is "rect:40x20:red", "box:32:#ff8800", "circle:16:yellow", "ellipse:40x20:blue", "text:Hi:24:white",'
+    + ' an emoji such as "🚀", or a picture file "ship.png" (sprite sheets: s.SetFrames 32, 32 then s.Animate "0-3", 8 in every Tick is fine). Many sprites may share a name; s.Tag groups them too.'
+    + ' Sprite: X, Y (the centre), Left, Top, Right, Bottom, Width, Height, VX, VY (px per second, the control moves it), AX, AY (acceleration, e.g. gravity AY = 900), Speed, Direction, Angle, Spin,'
+    + ' Scale, Alpha (0-1), Visible, FlipX, FlipY, Layer (higher in front), Color, Text, Size, Fixed (True: screen position, ignores the camera, for a score), Name, Tag, Value;'
+    + ' any other property you assign is kept on the sprite (s.Health = 3). Methods: s.Remove, s.MoveTo x, y, [speed] (raises Arrived(S)), s.Stop, s.PointTo x, y (or a sprite),'
+    + ' s.DistanceTo(x, y), s.AngleTo(x, y), s.Overlaps(other), s.Touching("nameOrTag") (the sprite it touches or Nothing).'
+    + ' Game1: Sprite("name") (the first, or Nothing), Sprites("nameOrTag") (an array: For Each s In Game1.Sprites("enemy")), Count("nameOrTag"), Remove "nameOrTag", Clear,'
+    + ' Touching(s, "nameOrTag"), SpriteAt(x, y), Nearest("nameOrTag", x, y), KeyDown(vbKeyLeft) (held now), KeyPressed(vbKeySpace) (pressed since the last Tick), KeyReleased,'
+    + ' MouseX, MouseY, MouseButton, events MouseDown/MouseUp/MouseMove(Button, Shift, X, Y) and Click; DrawText x, y, text, [color], [size], DrawLine, DrawRect x, y, w, h, [color], [filled],'
+    + ' DrawCircle (screen positions; drawn for one frame, so call them in Tick every time); Follow s (the camera keeps s in the middle), CameraX, CameraY, Zoom, WorldWidth, WorldHeight (camera limits);'
+    + ' Start, Stop, Running, FPS, Time, Distance(x1, y1, x2, y2). Collision(ByVal A As Object, ByVal B As Object) is raised once when two sprites start to overlap (A is the older one; check both:'
+    + ' If A.Tag = "rock" Or B.Tag = "rock"). Colours: "red", "#rrggbb" or RGB(...). Store game state in module-level variables; set the starting sprites in Form_Load.'
+).trim();
+
 /** One line per control type, e.g. "CommandButton: Caption, Default, … | events: Click, … | methods: …". */
 export function describeControlTypes(): string {
   const lines: string[] = [];
@@ -111,6 +130,7 @@ export function describeControlTypes(): string {
     + ' Notify = True before a command raises Done(NotifyCode) when it finishes). A MediaPlayer plays FileName; PlayStateChange(OldState, NewState); CurrentPosition and Duration are seconds.'
     + ' An Agent is invisible: Agent1.Characters.Load "Robby" (or "Wizard"), then Set c = Agent1.Characters("Robby"): c.Show, c.Speak "Hi", c.Play "Wave" (Greet, Think, Explain, Congratulate, Surprised, Idle),'
     + ' c.MoveTo x, y and c.GestureAt x, y queue one after the other (pixels in the form); each returns a Request and raises Agent1_RequestComplete(Request).'
+    + ' A GameView (VBGAME.OCX) is VibeBasic\'s own 2D game control: use it for any game or animation (sprites in pixels, a Tick event; its notes come with a project that has one).'
     + ' A Data control (DAO) or an Adodc (ADO) opens a SQLite database file (relative to App.Path, made when missing; no .mdb): Data1.DatabaseName = "people.db",'
     + ' Adodc1.ConnectionString = "Provider=SQLite;Data Source=people.db"; RecordSource is a table name or a SELECT. The recordset opens after Form_Load.'
     + ' TextBox, Label, CheckBox, ComboBox, ListBox, DTPicker and MaskedEdit bind with DataSource (the data control\'s Name) and DataField; their edits are saved when the record changes.'
@@ -404,7 +424,8 @@ const formSystemPrompt = (): string => formSystem ??= `${forOs(FORM_SYSTEM_PROMP
 function projectContext(p: Project, itemId: string, form: FormDef | undefined, map = false): string {
   const head = form ? `Form description:\n${describeForm(form, { map })}` : `Forms in the project:\n${describeProjectForms(p)}`;
   const symbols = describeProjectSymbols(p, itemId, !!form);
-  return symbols ? `${head}\n\nProject symbols (other modules and forms):\n${symbols}` : head;
+  const game = p.forms.some(f => f.controls.some(c => c.type === 'GameView')) ? `\n\nGameView notes:\n${GAME_NOTES}` : '';
+  return (symbols ? `${head}\n\nProject symbols (other modules and forms):\n${symbols}` : head) + game;
 }
 
 export function buildCodeRequest(p: Project, itemId: string, cursorLine: number, userPrompt: string, opts: RequestOptions = {}): TextMessage[] {

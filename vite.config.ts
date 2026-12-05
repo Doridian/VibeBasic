@@ -16,6 +16,7 @@ export default defineConfig({
         form: 'form.html',
         splash: 'splash.html',
         gallery: 'dev/gallery.html',
+        game: 'dev/game.html',
       },
     },
   },

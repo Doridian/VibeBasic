@@ -646,3 +646,9 @@
 .vb-mdi-child.vb-mdi-min > .vb-form { width: 160px !important; height: 24px !important; }
 .vb-mdi-child.vb-mdi-min > .vb-form > .vb-form-client { display: none; }
 .vb-mdi-maxbox { position: absolute; right: 4px; height: 19px; display: flex; align-items: center; z-index: 2147483000; }
+
+/* GameView (VBGAME.OCX): a dark panel in the designer; the canvas at run time (gameView.ts) */
+.vb-GameView { overflow: hidden; }
+.vb-GameView .game-design { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #8080a0;
+  font: 11px 'MS Sans Serif', sans-serif; background-image: linear-gradient(#ffffff10 1px, transparent 1px), linear-gradient(90deg, #ffffff10 1px, transparent 1px);
+  background-size: 16px 16px; }

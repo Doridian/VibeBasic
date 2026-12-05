@@ -7,7 +7,7 @@ import { newMdiForm } from '../src/model/mdi';
 import { newControl, newForm, newProject } from '../src/model/controls';
 import type { ControlDef, ControlType, FormDef, ModuleDef, Project, PropValue } from '../src/model/types';
 import { defaultChoices, EXAMPLES, wizardPrompt, type WizardChoices } from '../src/ai/wizardDialog';
-import { APP, type Rt, type runtimeBackend } from './runtime';
+import { APP, settle, type Rt, type runtimeBackend } from './runtime';
 
 export type Category = 'code' | 'form' | 'error' | 'question' | 'wizard';
 export interface Step {
@@ -87,6 +87,33 @@ export function newLayoutProblems(before: FormDef | undefined, after: FormDef): 
   const old = new Set(before ? layoutProblems(before).map(p => p.key) : []);
   return layoutProblems(after).filter(p => !old.has(p.key)).map(p => p.text);
 }
+
+
+// --- GameView helpers ---
+const gameProject = (): Project => {
+  const p = project([mkForm('Form1', '', [['GameView', 'Game1', { Left: 0, Top: 0, Width: 9600, Height: 7200 }]], { Width: 9720, Height: 7680 })]);
+  p.components = ['VBGAME.OCX'];
+  return p;
+};
+interface SpriteRow { id: string; name: string; x: number; y: number }
+/** Every sprite of Form1.Game1 (printed through the Immediate window; `id` is its place in the list plus its name). */
+async function spriteList(rt: Rt): Promise<SpriteRow[]> {
+  const from = rt.out.length;
+  await rt.exec('For Each gv__ In Form1.Game1.Sprites(): Debug.Print "@@" & gv__.Name & "|" & CStr(gv__.X) & "|" & CStr(gv__.Y): Next');
+  return rt.out.slice(from).filter(l => l.startsWith('@@')).map((l, i) => {
+    const [name, x, y] = l.slice(2).split('|');
+    return { id: `${i}:${name}`, name, x: Number(x), y: Number(y) };
+  });
+}
+async function holdKey(code: number, ms: number): Promise<void> {
+  const key = code === 39 ? 'ArrowRight' : code === 37 ? 'ArrowLeft' : code === 32 ? ' ' : String.fromCharCode(code);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key, keyCode: code } as KeyboardEventInit));
+  await settle(ms);
+  window.dispatchEvent(new KeyboardEvent('keyup', { key, keyCode: code } as KeyboardEventInit));
+  await settle();
+}
+/** Some sprite (same name) is further right than before. */
+const movedRight = (a: SpriteRow[], b: SpriteRow[]): boolean => b.some(s => a.some(o => o.name === s.name && s.x > o.x + 5));
 
 // ---------------------------------------------------------------------------------------------------------------
 // code mode
@@ -764,6 +791,83 @@ export const TASKS: Task[] = [
     project: () => project([newForm('Form1')]),
     steps: [{ item: 'Form1', view: 'code', prompt: 'How do I make an MDI app?' }],
     answerCheck: t => (/MDIForm|MDI form/i.test(t) && /MDIChild/i.test(t) ? null : 'does not mention MDIForm and MDIChild'),
+  },
+
+  // --- GameView (VBGAME.OCX): games of different kinds, written from scratch in an empty Form1 with a GameView ---
+  {
+    id: 'g-dodge', category: 'code', title: 'GameView: dodge falling rocks with the arrow keys, score and game over',
+    project: gameProject,
+    steps: [{ item: 'Form1', view: 'code', prompt: 'Make a game in Game1: the player is a rocket at the bottom of the screen that I move left and right with the arrow keys. Rocks fall from the top at random places and get faster over time. Each rock that falls past the bottom gives one point; show the score at the top left. If a rock hits the player, show "Game over" in the middle of the screen and stop the game.' }],
+    async check(rt) {
+      const f: string[] = [];
+      await settle(800);
+      const a = await spriteList(rt);
+      if (a.length < 2) f.push(`only ${a.length} sprite(s) after 0.8 s (want the player and some rocks)`);
+      await holdKey(39, 600);
+      const b = await spriteList(rt);
+      if (!movedRight(a, b)) f.push('no sprite moved right while the right arrow was held');
+      noErrors(rt, f);
+      return f;
+    },
+  },
+  {
+    id: 'g-bounce', category: 'code', title: 'GameView: 20 balls of random colours bouncing off the edges',
+    project: gameProject,
+    steps: [{ item: 'Form1', view: 'code', prompt: 'In Game1, make 20 balls of random sizes and colours that move in random directions and bounce off the edges of the screen.' }],
+    async check(rt) {
+      const f: string[] = [];
+      await settle(300);
+      const a = await spriteList(rt);
+      if (a.length < 20) f.push(`${a.length} sprites, want 20 balls`);
+      await settle(2500);
+      const b = await spriteList(rt);
+      const [w, h] = [Number(await rt.val('Form1.Game1.ScreenWidth')), Number(await rt.val('Form1.Game1.ScreenHeight'))];
+      const out = b.filter(s => s.x < -20 || s.y < -20 || s.x > w + 20 || s.y > h + 20);
+      if (out.length) f.push(`${out.length} ball(s) left the screen (e.g. ${out[0].x}, ${out[0].y} in ${w} x ${h})`);
+      if (!b.some(s => a.some(o => o.id === s.id && (o.x !== s.x || o.y !== s.y)))) f.push('the balls do not move');
+      noErrors(rt, f);
+      return f;
+    },
+  },
+  {
+    id: 'g-platform', category: 'code', title: 'GameView: a player with gravity on platforms, walk and jump', hard: true,
+    project: gameProject,
+    steps: [{ item: 'Form1', view: 'code', prompt: 'Make a small platform game in Game1: a player that falls with gravity and lands on a few platforms (a floor and three platforms in the air). Left and right arrow keys walk, Space jumps, but only when standing on something.' }],
+    async check(rt) {
+      const f: string[] = [];
+      await settle(1500);
+      const a = await spriteList(rt);
+      const h = Number(await rt.val('Form1.Game1.ScreenHeight'));
+      if (a.length < 4) f.push(`${a.length} sprites, want a player, a floor and platforms`);
+      if (a.some(s => s.y > h + 50)) f.push('a sprite fell through the floor (below the screen after 1.5 s)');
+      await holdKey(39, 500);
+      const b = await spriteList(rt);
+      if (!movedRight(a, b)) f.push('nothing walked right while the right arrow was held');
+      noErrors(rt, f);
+      return f;
+    },
+  },
+  {
+    id: 'g-click', category: 'code', title: 'GameView: a click places a spinning star that fades out and is removed',
+    project: gameProject,
+    steps: [{ item: 'Form1', view: 'code', prompt: 'When I click in Game1, put a star where I clicked. Each star spins and fades out over 2 seconds and is then removed.' }],
+    async check(rt) {
+      const f: string[] = [];
+      await settle(200);
+      const n0 = (await spriteList(rt)).length;
+      const canvas = rt.container.querySelector<HTMLCanvasElement>('canvas.game-canvas');
+      if (!canvas) { f.push('no GameView canvas'); return f; }
+      for (const type of ['mousedown', 'mouseup']) canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: 100, clientY: 80 }));
+      await settle(300);
+      const one = await spriteList(rt);
+      if (one.length !== n0 + 1) f.push(`${one.length - n0} sprite(s) after one click, want 1`);
+      else if (!one.some(s => Math.abs(s.x - 100) < 20 && Math.abs(s.y - 80) < 20)) f.push(`the star is not where the click was (${one.map(s => `${s.x},${s.y}`).join(' ')})`);
+      await settle(2600);
+      const later = await spriteList(rt);
+      if (later.length !== n0) f.push(`${later.length - n0} star(s) still there after 2.9 s`);
+      noErrors(rt, f);
+      return f;
+    },
   },
 ];
 

@@ -1,0 +1,247 @@
+// GameView renderer (VBGAME.OCX, VibeBasic's own 2D game control). In the designer a dark panel with its name. At run time a canvas
+// that draws the frames the run session sends (`GameFrame`, see model/game.ts) on every animation frame of the window: the sprites
+// move smoothly between two frames of the session (drawn about one tick behind, interpolated), so a 60 Hz game looks steady even when
+// a frame arrives late. The keys (anywhere in the window, except in a text field) and the mouse over the canvas go to the session as
+// `vbuseraction` { verb: 'key', code, down, shift } / { verb: 'mouse', kind, button, shift, x, y } / { verb: 'blur' }, in px of the
+// logical screen.
+
+import { FLAG, KIND, decodeFrame, type FrameSprite, type GameFrame } from '../model/game';
+import { h } from '../ui98/dom';
+import type { Ctx, Renderer } from './render';
+
+interface Arrived { f: GameFrame; at: number }
+
+const shiftBits = (e: KeyboardEvent | MouseEvent): number => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0);
+const buttonOf = (e: MouseEvent): number => (e.button === 2 ? 2 : e.button === 1 ? 4 : 1);
+/** Keys a game uses that the window would otherwise act on (scrolling, a focused button's click). */
+const GAME_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'Tab']);
+const isTyping = (t: EventTarget | null): boolean =>
+  t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable);
+const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
+/** The shorter way round from angle a to b (degrees). */
+const lerpAngle = (a: number, b: number, k: number): number => a + ((((b - a) % 360) + 540) % 360 - 180) * k;
+
+/** VB key codes are the browser's keyCode values (vbKeyLeft 37, vbKeyA 65 ...). */
+function vbKey(e: KeyboardEvent): number {
+  if (e.keyCode) return e.keyCode;
+  const k = e.key;
+  if (k.length === 1) return k.toUpperCase().charCodeAt(0);
+  return ({ ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, ' ': 32, Shift: 16, Control: 17, Alt: 18 } as Record<string, number>)[k] ?? 0;
+}
+
+export function gameView(c: Ctx): Renderer {
+  let canvas: HTMLCanvasElement | null = null;
+  let g: CanvasRenderingContext2D | null = null;
+  let raf = 0;
+  const frames: Arrived[] = [];
+  /** Local clock minus the session's clock, as low as it has been seen (the least delayed frame). */
+  let offset = Infinity;
+  let lastSeen = -1;
+  const images: HTMLImageElement[] = [];
+  let imageList: string[] = [];
+  const cleanup: (() => void)[] = [];
+  let view = { x: 0, y: 0, k: 1 };   // the logical screen's placement in the canvas (css px)
+  let pendingMove: MouseEvent | null = null;
+
+  function send(d: Record<string, unknown>): void { c.fire('vbuseraction', d); }
+
+  function logical(e: MouseEvent): [number, number] {
+    const r = canvas!.getBoundingClientRect();
+    return [Math.round((e.clientX - r.left - view.x) / view.k), Math.round((e.clientY - r.top - view.y) / view.k)];
+  }
+
+  function mouse(kind: string, e: MouseEvent): void {
+    const [x, y] = logical(e);
+    send({ verb: 'mouse', kind, button: kind === 'move' ? 0 : buttonOf(e), shift: shiftBits(e), x, y });
+  }
+
+  function listen<K extends keyof WindowEventMap>(t: Window | HTMLElement, type: K, fn: (e: WindowEventMap[K]) => void): void {
+    t.addEventListener(type, fn as EventListener);
+    cleanup.push(() => t.removeEventListener(type, fn as EventListener));
+  }
+
+  function buildRun(): void {
+    canvas = h('canvas', { class: 'game-canvas' }) as HTMLCanvasElement;
+    canvas.style.cssText = 'display:block;width:100%;height:100%;outline:none';
+    c.el.replaceChildren(canvas);
+    c.setInput(canvas);
+    g = canvas.getContext('2d');
+    const win = c.el.ownerDocument.defaultView ?? window;
+    const held = new Set<number>();
+    listen(win, 'keydown', e => {
+      if (isTyping(e.target) || c.el.style.display === 'none') return;
+      const code = vbKey(e);
+      if (GAME_KEYS.has(e.key)) e.preventDefault();
+      if (held.has(code)) return;   // auto-repeat: the key is still down
+      held.add(code);
+      send({ verb: 'key', code, down: 1, shift: shiftBits(e) });
+    });
+    listen(win, 'keyup', e => {
+      const code = vbKey(e);
+      if (!held.delete(code)) return;
+      send({ verb: 'key', code, down: 0, shift: shiftBits(e) });
+    });
+    listen(win, 'blur', () => { held.clear(); send({ verb: 'blur' }); });
+    listen(canvas, 'mousedown', e => { e.preventDefault(); mouse('down', e); });
+    listen(win, 'mouseup', e => { if (e.target === canvas) mouse('up', e); });
+    listen(canvas, 'mousemove', e => { pendingMove = e; });
+    listen(canvas, 'contextmenu', e => e.preventDefault());
+    const loop = (): void => {
+      raf = win.requestAnimationFrame(loop);
+      if (pendingMove) { mouse('move', pendingMove); pendingMove = null; }
+      paint();
+    };
+    raf = win.requestAnimationFrame(loop);
+  }
+
+  function arrive(s: unknown): void {
+    const f = decodeFrame(s);
+    if (!f || f.n === lastSeen) return;
+    lastSeen = f.n;
+    const at = performance.now();
+    offset = Math.min(offset + 0.05, at - f.t);
+    frames.push({ f, at });
+    while (frames.length > 6) frames.shift();
+  }
+
+  function image(i: number): HTMLImageElement | null {
+    const url = imageList[i];
+    if (url === undefined) return null;
+    let im = images[i];
+    if (!im || im.dataset.src !== url) {
+      im = new Image();
+      im.dataset.src = url;
+      im.src = url;
+      images[i] = im;
+    }
+    return im.complete && im.naturalWidth > 0 ? im : null;
+  }
+
+  /** The two frames around the moment to draw, and how far between them. */
+  function pick(): { a: GameFrame; b: GameFrame; k: number } | null {
+    if (!frames.length) return null;
+    const last = frames[frames.length - 1].f;
+    if (frames.length === 1) return { a: last, b: last, k: 1 };
+    const span = Math.max(1, (last.t - frames[0].f.t) / (frames.length - 1));   // the session's tick length
+    const at = performance.now() - offset - span * 1.5;
+    for (let i = frames.length - 1; i > 0; i--) {
+      const a = frames[i - 1].f, b = frames[i].f;
+      if (at >= a.t) return at >= b.t ? { a: b, b, k: 1 } : { a, b, k: (at - a.t) / Math.max(1, b.t - a.t) };
+    }
+    return { a: frames[0].f, b: frames[0].f, k: 1 };
+  }
+
+  function paint(): void {
+    if (!canvas || !g) return;
+    const dpr = (c.el.ownerDocument.defaultView ?? window).devicePixelRatio || 1;
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.imageSmoothingEnabled = !c.bool('PixelArt');
+    const p = pick();
+    const [sw, sh] = p ? p.b.scr : [cw, ch];
+    const k = Math.min(cw / Math.max(1, sw), ch / Math.max(1, sh));
+    view = { x: (cw - sw * k) / 2, y: (ch - sh * k) / 2, k };
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, cw, ch);
+    g.save();
+    g.translate(view.x, view.y);
+    g.scale(k, k);
+    g.beginPath(); g.rect(0, 0, sw, sh); g.clip();
+    g.fillStyle = c.color('BackColor');
+    g.fillRect(0, 0, sw, sh);
+    if (p) drawFrame(g, p.a, p.b, p.k);
+    g.restore();
+  }
+
+  function drawFrame(g: CanvasRenderingContext2D, a: GameFrame, b: GameFrame, k: number): void {
+    const before = new Map<number, FrameSprite>();
+    if (a !== b) for (const s of a.s) before.set(s[0], s);
+    const [cx, cy, zoom] = a === b ? b.cam : [lerp(a.cam[0], b.cam[0], k), lerp(a.cam[1], b.cam[1], k), lerp(a.cam[2], b.cam[2], k)];
+    for (const s of b.s) {
+      const o = before.get(s[0]);
+      const x = o ? lerp(o[2], s[2], k) : s[2], y = o ? lerp(o[3], s[3], k) : s[3];
+      const angle = o ? lerpAngle(o[6], s[6], k) : s[6];
+      const fixed = (s[8] & FLAG.fixed) !== 0;
+      g.save();
+      if (fixed) g.translate(x, y);
+      else { g.translate((x - cx) * zoom, (y - cy) * zoom); g.scale(zoom, zoom); }
+      if (angle) g.rotate(angle * Math.PI / 180);
+      if (s[8] & (FLAG.flipX | FLAG.flipY)) g.scale(s[8] & FLAG.flipX ? -1 : 1, s[8] & FLAG.flipY ? -1 : 1);
+      g.globalAlpha = s[7];
+      drawSprite(g, s);
+      g.restore();
+    }
+    for (const d of b.d) {
+      g.save();
+      switch (d[0]) {
+        case 't':
+          g.fillStyle = d[4]; g.font = `${d[5]}px sans-serif`; g.textBaseline = 'top';
+          g.fillText(d[3], d[1], d[2]);
+          break;
+        case 'l':
+          g.strokeStyle = d[5]; g.lineWidth = d[6];
+          g.beginPath(); g.moveTo(d[1], d[2]); g.lineTo(d[3], d[4]); g.stroke();
+          break;
+        case 'r':
+          if (d[6]) { g.fillStyle = d[5]; g.fillRect(d[1], d[2], d[3], d[4]); }
+          else { g.strokeStyle = d[5]; g.lineWidth = 1; g.strokeRect(d[1] + 0.5, d[2] + 0.5, d[3] - 1, d[4] - 1); }
+          break;
+        case 'c':
+          g.beginPath(); g.arc(d[1], d[2], Math.max(0, d[3]), 0, Math.PI * 2);
+          if (d[5]) { g.fillStyle = d[4]; g.fill(); } else { g.strokeStyle = d[4]; g.stroke(); }
+          break;
+      }
+      g.restore();
+    }
+  }
+
+  function drawSprite(g: CanvasRenderingContext2D, s: FrameSprite): void {
+    const w = s[4], hh = s[5];
+    switch (s[1]) {
+      case KIND.rect:
+        g.fillStyle = s[9]; g.fillRect(-w / 2, -hh / 2, w, hh);
+        break;
+      case KIND.ellipse:
+        g.fillStyle = s[9]; g.beginPath(); g.ellipse(0, 0, w / 2, hh / 2, 0, 0, Math.PI * 2); g.fill();
+        break;
+      case KIND.text:
+        g.fillStyle = s[9]; g.font = `${hh / 1.2}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(String(s[10]), 0, 0);
+        break;
+      case KIND.image: {
+        const [i, frame, fw, fh] = s[10] as number[];
+        const im = image(i);
+        if (!im) break;
+        if (fw > 0 && fh > 0) {
+          const cols = Math.max(1, Math.floor(im.naturalWidth / fw));
+          g.drawImage(im, (frame % cols) * fw, Math.floor(frame / cols) * fh, fw, fh, -w / 2, -hh / 2, w, hh);
+        } else g.drawImage(im, -w / 2, -hh / 2, w, hh);
+        break;
+      }
+    }
+  }
+
+  return {
+    build() {
+      for (const f of cleanup.splice(0)) f();
+      if (raf) (c.el.ownerDocument.defaultView ?? window).cancelAnimationFrame(raf);
+      raf = 0;
+      if (c.mode === 'run') { buildRun(); return; }
+      canvas = null; g = null;
+      c.el.replaceChildren(h('div', { class: 'game-design' }, 'GameView'));
+    },
+    patch(keys) {
+      if (c.mode !== 'run') return;
+      if (keys === null || keys.has('GameImages')) imageList = c.list('GameImages');
+      if (keys === null || keys.has('GameFrame')) arrive(c.props.GameFrame);
+    },
+    destroy() {
+      for (const f of cleanup.splice(0)) f();
+      if (raf) (c.el.ownerDocument.defaultView ?? window).cancelAnimationFrame(raf);
+      raf = 0;
+    },
+  };
+}

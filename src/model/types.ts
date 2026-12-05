@@ -15,6 +15,7 @@ export type ControlType = 'Form' | 'CommandButton' | 'Label' | 'TextBox' | 'Chec
   | 'Data' | 'Adodc' | 'DataGrid' | 'DataList' | 'DataCombo'
   | 'SSPanel' | 'SSCommand' | 'SSCheck' | 'SSOption' | 'SSFrame' | 'SSRibbon'
   | 'Animation' | 'ImageCombo' | 'CoolBar' | 'FlatScrollBar' | 'Calendar'
+  | 'GameView'
   | 'Menu';
 export interface FontValue { name: string; size: number; bold: boolean; italic: boolean; underline: boolean; strikethrough?: boolean }
 export interface PictureRef { asset: string }                 // key in Project.assets

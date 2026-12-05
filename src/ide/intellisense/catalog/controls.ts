@@ -87,6 +87,26 @@ PreviousWeek: Goes to the previous week.
 PreviousMonth: Goes to the previous month.
 PreviousYear: Goes to the previous year.
 Today: Goes to today's date.
+GameView.AddSprite: Adds a sprite (a shape, emoji, text or picture) and returns it.
+GameView.Sprite: Returns the first sprite with this name or tag, or Nothing.
+GameView.Sprites: Returns an array of the sprites with this name or tag (all without one).
+GameView.Count: Returns how many sprites have this name or tag (all without one).
+GameView.Remove: Removes a sprite, or every sprite with this name or tag.
+GameView.Clear: Removes every sprite.
+GameView.Touching: Returns a sprite that touches this one (of a name or tag), or Nothing.
+GameView.SpriteAt: Returns the top sprite at a point of the world, or Nothing.
+GameView.Nearest: Returns the sprite of a name or tag nearest to a point, or Nothing.
+GameView.KeyDown: Returns whether a key is held down now.
+GameView.KeyPressed: Returns whether a key went down since the last Tick.
+GameView.KeyReleased: Returns whether a key was let go since the last Tick.
+GameView.Follow: Keeps a sprite in the middle of the view (Nothing: stops).
+GameView.DrawText: Draws text on the screen for one frame.
+GameView.DrawLine: Draws a line on the screen for one frame.
+GameView.DrawRect: Draws a rectangle on the screen for one frame.
+GameView.DrawCircle: Draws a circle on the screen for one frame.
+GameView.Distance: Returns the distance between two points.
+GameView.Start: Starts the game (Tick events, movement and collisions).
+GameView.Stop: Stops the game.
 `);
 
 const EVENT_INFO = table(`
@@ -219,6 +239,11 @@ BalloonShow: Happens when the character's balloon is shown.
 BalloonHide: Happens when the character's balloon is hidden.
 NewMonth: Happens when the user chooses another month.
 NewYear: Happens when the user chooses another year.
+GameView.Tick: Happens every frame of the game; DeltaTime is the seconds since the last one.
+GameView.Collision: Happens when two sprites start to overlap.
+GameView.Arrived: Happens when a sprite reaches the place MoveTo sent it to.
+GameView.KeyDown: Happens when a key is pressed anywhere in the window.
+GameView.KeyUp: Happens when a key is let go anywhere in the window.
 `);
 
 /** One argument as a method or event writes it: `[Top]`, `Left As Single`, `ByVal Node As MSComctlLib.Node`. */

@@ -1158,6 +1158,39 @@ export const CONTROL_TYPES: Record<ControlType, ControlTypeDef> = {
       { name: 'Today', params: '' }],
   }),
 
+  // VBGAME.OCX: VibeBasic's own 2D game control (no VB6 counterpart; see run/objects/gameControl.ts and model/game.ts). Everything is in
+  // pixels of a logical screen (ScreenWidth x ScreenHeight; 0 = the control's size), scaled to the control. Sprites are kept and drawn by
+  // the control; Tick(DeltaTime) runs FrameRate times a second while Running. GameFrame / GameImages are what the window gets.
+  GameView: def({
+    type: 'GameView', component: 'VBGAME.OCX', namePrefix: 'Game', defaultWidth: 7200, defaultHeight: 5400, toolboxTooltip: 'GameView',
+    defaultEvent: 'Tick', defaultMember: null,
+    props: [
+      ...common(),
+      color('BackColor', 0x302020), bool('Running', true), int('FrameRate', 60, { min: 1, max: 240 }),
+      int('ScreenWidth', 0, { min: 0, max: 32767 }), int('ScreenHeight', 0, { min: 0, max: 32767 }), bool('PixelArt', false),
+      int('WorldWidth', 0, { min: 0 }), int('WorldHeight', 0, { min: 0 }),
+      rt('CameraX', 'int', 0), rt('CameraY', 'int', 0), rt('Zoom', 'int', 1),
+      rt('MouseX', 'int', 0, 'ro'), rt('MouseY', 'int', 0, 'ro'), rt('MouseButton', 'int', 0, 'ro'),
+      rt('FPS', 'int', 0, 'ro'), rt('Time', 'int', 0, 'ro'), rt('SpriteCount', 'int', 0, 'ro'),
+      p('GameFrame', 'string', '', { designTime: false, runtime: 'none' }), p('GameImages', 'list', [], { designTime: false, runtime: 'none' }),
+    ],
+    events: [
+      ev('Tick', 'ByVal DeltaTime As Single'), ev('Collision', 'ByVal A As Object, ByVal B As Object'), ev('Arrived', 'ByVal S As Object'),
+      evClick(), ...evMouse(), ev('KeyDown', KEYS), ev('KeyUp', KEYS), ...evFocus(),
+    ],
+    methods: [...baseMethods(),
+      { name: 'AddSprite', params: 'Name As String, [Look], [X], [Y]' }, { name: 'Sprite', params: 'NameOrTag' },
+      { name: 'Sprites', params: '[NameOrTag]' }, { name: 'Count', params: '[NameOrTag]' }, { name: 'Remove', params: 'NameOrTagOrSprite' },
+      { name: 'Clear', params: '' }, { name: 'Touching', params: 'Sprite, [NameOrTag]' }, { name: 'SpriteAt', params: 'X, Y, [NameOrTag]' },
+      { name: 'Nearest', params: 'NameOrTag, X, Y, [MaxDistance]' },
+      { name: 'KeyDown', params: 'KeyCode' }, { name: 'KeyPressed', params: 'KeyCode' }, { name: 'KeyReleased', params: 'KeyCode' },
+      { name: 'Follow', params: '[Sprite]' },
+      { name: 'DrawText', params: 'X, Y, Text, [Color], [Size]' }, { name: 'DrawLine', params: 'X1, Y1, X2, Y2, [Color], [Width]' },
+      { name: 'DrawRect', params: 'X, Y, Width, Height, [Color], [Filled]' }, { name: 'DrawCircle', params: 'X, Y, Radius, [Color], [Filled]' },
+      { name: 'Distance', params: 'X1, Y1, X2, Y2' }, { name: 'Start', params: '' }, { name: 'Stop', params: '' },
+    ],
+  }),
+
   // A menu of the form's menu bar (made in Tools > Menu Editor, not in the Toolbox): a top-level menu (parentId null) or an
   // item / submenu of the menu its parentId names (see menus.ts). No position or size. Caption "-" is a separator line.
   // Shortcut (the position in SHORTCUT_LABELS) and NegotiatePosition exist at design time only; WindowList is read-only at run time.
@@ -1183,7 +1216,7 @@ export const TOOLBOX_ORDER: (ControlType | 'Pointer')[] = [
   'ComboBox', 'ListBox', 'HScrollBar', 'VScrollBar', 'Timer', 'DriveListBox', 'DirListBox', 'FileListBox', 'Shape', 'Line', 'Image', 'Data', 'ProgressBar', 'Slider', 'UpDown', 'StatusBar', 'TabStrip', 'Toolbar',
   'TreeView', 'ListView', 'ImageList', 'ImageCombo', 'CoolBar', 'MSFlexGrid', 'CommonDialog', 'RichTextBox', 'SSTab', 'DTPicker', 'MonthView', 'FlatScrollBar', 'Animation', 'MaskedEdit', 'Calendar',
   'WebBrowser', 'Inet', 'Winsock', 'MSComm', 'SysInfo', 'MSChart', 'MMControl', 'MediaPlayer', 'Agent', 'Adodc', 'DataGrid', 'DataList', 'DataCombo',
-  'SSPanel', 'SSCommand', 'SSCheck', 'SSOption', 'SSFrame', 'SSRibbon',
+  'SSPanel', 'SSCommand', 'SSCheck', 'SSOption', 'SSFrame', 'SSRibbon', 'GameView',
 ];
 
 // ---------------------------------------------------------------------------------------------------------------

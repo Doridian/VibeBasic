@@ -322,6 +322,7 @@ export function mountFormWindow(root: HTMLElement, s: FormSnapshot, post: (m: Fr
     return [Math.round((x - box.left) * 15), Math.round((y - box.top) * 15)];
   }
   function mouseTo(id: string, event: string, e: MouseEvent): void {
+    if (defs.get(id)?.type === 'GameView') return;   // its own mouse events, in the game's pixels (gameView.ts / gameControl.ts)
     const p = posIn(id, e.clientX, e.clientY);
     if (!p) return;
     const button = event === 'MouseMove' ? e.buttons & 7 : e.button === 0 ? 1 : e.button === 2 ? 2 : e.button === 1 ? 4 : 0;

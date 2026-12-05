@@ -45,6 +45,8 @@ import { MSCommControl, SysInfoControl } from './commControl';
 import { AnimationControl } from './animationControl';
 import { CoolBarControl, ImageComboControl } from './comboBands';
 import { CalendarControl } from './calendarControl';
+import { GameControl } from './gameControl';
+import { imageSource } from '../../gfx/dom';
 import type { CommSession } from '../comm';
 import type { SystemApi } from '../../backend/backend';
 import { formMetrics } from '../../controls/render';
@@ -272,6 +274,16 @@ export class ControlObject implements VBObject, DataConsumer {
     else if (def.type === 'ImageCombo') this.rich = new ImageComboControl(this.richHost());
     else if (def.type === 'CoolBar') this.rich = new CoolBarControl(this.richHost());
     else if (def.type === 'Calendar') this.rich = new CalendarControl(this.richHost());
+    else if (def.type === 'GameView') {
+      const images = imageSource(src => src);
+      this.rich = new GameControl({
+        ...this.richHost(),
+        loadPicture: path => this.ctx.loadPicture(path),
+        resolveAsset: r => this.ctx.resolveAsset(r),
+        imageSize: async url => { await images.load(url); const d = images.get(url); return d ? [d.w, d.h] : null; },
+        sizePx: () => ({ w: Math.max(1, twipsToPx(Number(this.props.Width) || 0)), h: Math.max(1, twipsToPx(Number(this.props.Height) || 0)) }),
+      });
+    }
     else if (def.type === 'MSComm') {
       this.rich = new MSCommControl({
         props: this.props, name: this.def.name,
@@ -917,7 +929,7 @@ export class ControlObject implements VBObject, DataConsumer {
       if (v !== undefined) { if (args.length) throw new VBRuntimeError(450); return v; }
     }
     // a method used as a function: `s = Inet1.OpenURL(url)` (the interpreter waits for a Promise)
-    if (this.ext && !getPropDef(this.def.type, name) && CONTROL_TYPES[this.def.type].methods.some(m => m.name.toLowerCase() === l)) return this.callMethod(name, args) as VBValue;
+    if ((this.ext || this.rich instanceof GameControl) && !getPropDef(this.def.type, name) && CONTROL_TYPES[this.def.type].methods.some(m => m.name.toLowerCase() === l)) return this.callMethod(name, args) as VBValue;
     if (this.def.type === 'RichTextBox' && RTF_FUNCTIONS.has(l)) return this.callMethod(name, args) as VBValue;
     const pd = this.propDef(name);
     if (this.rich?.get) { const v = this.rich.get(pd.name, args); if (v !== undefined) return v; }
