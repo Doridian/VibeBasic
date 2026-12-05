@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { askAi } from '../../src/ai/askDialog';
 import { type Trial, runAndFix, runPlanTests, TEST_IS_WRONG, type TestRun } from '../../src/ai/runAndFix';
 import { loadAiSettings } from '../../src/ai/settings';
-import { buildPlanRequest, parsePlan, shows, withPlan, type PlanTest, type WizardPlan } from '../../src/ai/wizardPlan';
+import { buildPlanRequest, contradiction, parsePlan, shows, withPlan, type PlanTest, type WizardPlan } from '../../src/ai/wizardPlan';
 import { GAME_NOTES } from '../../src/ai/context';
 import type { Backend } from '../../src/backend/backend';
 import { IdeState } from '../../src/ide/ideState';
@@ -39,6 +39,20 @@ test('parsePlan drops test cases that use unknown controls, and says so for a re
   expect(r.problems).toEqual(['Test "ghost" has cmdGhost, which is not in "controls".']);
   expect(parsePlan('no json here').jsonReason).toBeTruthy();
   expect(parsePlan(JSON.stringify({ ...PLAN, tests: [] })).problems[0]).toContain('no "tests"');
+});
+
+test('a test that expects one control to show two different texts cannot pass: parsePlan drops it for a repair round', () => {
+  const twice = { name: 'pause and resume', steps: [{ click: 'cmdCalc' }, { click: 'cmdCalc' }],
+    expect: [{ control: 'lblEach', shows: 'Paused' }, { control: 'LBLEACH', shows: 'Playing' }] };
+  const r = parsePlan(JSON.stringify({ ...PLAN, tests: [...PLAN.tests, twice] }));
+  expect(r.plan?.tests.map(t => t.name)).toEqual(['two people', 'empty bill']);
+  expect(r.problems).toHaveLength(1);
+  expect(r.problems[0]).toContain('expected to show both "Paused" and "Playing"');
+  expect(r.problems[0]).toContain('checked once, after the last step');
+  // texts one of which shows the other, and different controls, are fine
+  expect(contradiction({ name: 'a', steps: [], expect: [{ control: 'lblEach', shows: 'Total' }, { control: 'lblEach', shows: 'Total: 5' }] })).toBeNull();
+  expect(contradiction({ name: 'b', steps: [], expect: [{ control: 'lblEach', shows: '5' }, { control: 'lblOther', shows: '6' }] })).toBeNull();
+  expect(buildPlanRequest('x')[0].content).toContain('checked once, after the last step');
 });
 
 test('withPlan puts the controls, behaviour and test cases into the build request', () => {
@@ -132,7 +146,7 @@ test('a failed test case goes to the AI with what was expected and what showed; 
   expect(r).toEqual({ outcome: 'ok', fixed: 1, tests: { total: 2, passed: 2, skipped: 0, wrong: 0 } });
   const sent = (backend.aiChat.mock.calls[0][3] as { content: string }[]).map(m => m.content).join('\n');
   expect(sent).toContain('Test: two people');
-  expect(sent).toContain('Expected: lblEach shows "57.50"');
+  expect(sent).toContain('Expected (checked once, after the last step): lblEach shows "57.50"');
   expect(sent).toContain('What happened: lblEach shows "28.75"');
   expect(sent).toContain('A tip calculator.');
   expect(sent).toContain(TEST_IS_WRONG);
@@ -153,6 +167,26 @@ test('a test the AI calls wrong is left out without a fix', async () => {
   const r = await runAndFix(ide, backend, await loadAiSettings(backend), document, { trial, tests: tests(), runTests });
   expect(r).toEqual({ outcome: 'ok', fixed: 0, tests: { total: 2, passed: 1, skipped: 0, wrong: 1 } });
   expect((runTests.mock.calls[1] as unknown[])[3]).toHaveLength(1);
+  expect(p.forms[0].code).toContain('1.15 / 2');
+});
+
+test('a failed test that cannot pass is left out without asking the AI', async () => {
+  const { p, ide, backend } = setup(['unused']);
+  const trial = vi.fn(async (): Promise<Trial> => ({ kind: 'ok' }));
+  const impossible: PlanTest = { name: 'pause and resume', steps: [{ click: 'cmdCalc' }, { click: 'cmdCalc' }],
+    expect: [{ control: 'lblEach', shows: 'Paused' }, { control: 'lblEach', shows: 'Playing' }] };
+  const runs: TestRun[] = [
+    { kind: 'fail', test: impossible, got: 'lblEach shows "Playing"', passed: 0, skipped: [] },
+    { kind: 'pass', passed: 2, skipped: [] },
+  ];
+  const runTests = vi.fn(async () => runs.shift()!);
+  const events: string[] = [];
+  const r = await runAndFix(ide, backend, await loadAiSettings(backend), document,
+    { trial, tests: [...tests(), impossible], runTests, onEvent: e => events.push(e) });
+  expect(r).toEqual({ outcome: 'ok', fixed: 0, tests: { total: 3, passed: 2, skipped: 0, wrong: 1 } });
+  expect(backend.aiChat).not.toHaveBeenCalled();
+  expect((runTests.mock.calls[1] as unknown[])[3]).toHaveLength(2);
+  expect(events.some(e => e.startsWith('The test "pause and resume" cannot pass'))).toBe(true);
   expect(p.forms[0].code).toContain('1.15 / 2');
 });
 

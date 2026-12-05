@@ -20,7 +20,7 @@ import { buildCodeRequest, buildFixRequest, lineOperands } from './context';
 import { h } from '../ui98/dom';
 import { THINKING_LABELS } from './optionsTab';
 import { effortProfile } from './effortLevels';
-import { expectText, shows, stepsText, type PlanTest } from './wizardPlan';
+import { contradiction, expectText, shows, stepsText, type PlanTest } from './wizardPlan';
 import type { AiSettings } from './settings';
 import type { ChatMessage } from './types';
 
@@ -358,7 +358,7 @@ export function testFixPrompt(test: PlanTest, got: string, request?: string): st
     'The program was tested from a fresh start, and one test case failed.',
     `Test: ${test.name}`,
     `Steps: ${stepsText(test)}`,
-    `Expected: ${expectText(test)}`,
+    `Expected (checked once, after the last step): ${expectText(test)}`,
     `What happened: ${got}`,
     ...(request ? ['', `What the program should do (the original request):\n${request}`] : []),
     '',
@@ -421,6 +421,16 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
         }
         if (r.kind === 'error') t = { kind: 'error', fix: r.fix, where: r.where };
         else { failed = r; note(`Test "${r.test.name}" failed: expected ${expectText(r.test)}; ${r.got}.`); }
+      }
+      const impossible = failed ? contradiction(failed.test) : null;
+      if (failed && impossible) {
+        // a test no program can pass: left out without asking the AI
+        const test = failed.test;
+        tests = tests.filter(x => x !== test && x.name !== test.name);
+        wrong++;
+        note(`The test "${test.name}" cannot pass (${impossible.replace(/; make two tests$/, '')}); it is left out.`);
+        hold.close();
+        continue;
       }
       if (round >= rounds) {
         note(`Gave up after ${rounds} fixes.`); hold.close();

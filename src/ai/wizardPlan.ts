@@ -38,6 +38,7 @@ Rules:
   - "expect" { "control", "shows" }: the Caption of a Label or the Text of a TextBox must contain "shows" (a number matches when it is the same number; write it as the program formats it).
     For a ListBox, one of its items must contain it.
   - "expect" { "msgbox": "word" }: a MsgBox must come up whose text contains the word ("" for any MsgBox). Use it for wrong input.
+  - Every expectation is checked once, after the last step: a control can show only one thing then. To check a state in between (paused, then resumed), make two tests.
   - Only test what the program can show in its controls or a MsgBox; no files, timers, random numbers, dates or the clock.`;
 
 /** The plan request for a wizard request (the build request comes after it). */
@@ -92,6 +93,8 @@ export function parsePlan(reply: string): { plan: WizardPlan | null; problems: s
     }
     const names = [...steps.map(s => ('click' in s ? s.click : s.set)), ...expect.flatMap(e => ('control' in e ? [e.control] : []))];
     for (const n of names) if (!known.has(n.replace(/\(\d+\)$/, '').toLowerCase()) && !known.has(n.toLowerCase())) bad.push(`${n}, which is not in "controls"`);
+    const clash = contradiction({ name, steps, expect });
+    if (clash) bad.push(clash);
     if (!steps.length) bad.push('no steps');
     if (!expect.length) bad.push('nothing to expect');
     if (bad.length) problems.push(`Test "${name}" has ${[...new Set(bad)].join('; ')}.`);
@@ -123,6 +126,23 @@ export function withPlan(wizardPrompt: string, plan: WizardPlan): string {
     ...(plan.controls.some(c => c.type.trim().toLowerCase() === 'gameview') ? ['', 'GameView notes:', GAME_NOTES.trim()] : []),
   ];
   return lines.join('\n');
+}
+
+/**
+ * Why a test cannot pass, when it expects one control to show two texts neither of which shows the other (every expectation
+ * is checked once, after the last step), or null. Live 2026-12-05: "click Pause, click Pause; lblStatus shows "Paused" and
+ * "Playing"" sent the fix round thinking for 17 minutes (496k tokens) about a program that was right.
+ */
+export function contradiction(t: PlanTest): string | null {
+  const seen = new Map<string, string>();
+  for (const e of t.expect) {
+    if (!('control' in e)) continue;
+    const key = e.control.toLowerCase(), was = seen.get(key);
+    if (was === undefined) { seen.set(key, e.shows); continue; }
+    if (!shows(was, e.shows) && !shows(e.shows, was))
+      return `${e.control} expected to show both ${JSON.stringify(was)} and ${JSON.stringify(e.shows)}, but everything is checked once, after the last step, so it can show only one; make two tests`;
+  }
+  return null;
 }
 
 /** Whether `actual` shows `expected`: contains it (case ignored), or holds the same number (to half a hundredth). */
