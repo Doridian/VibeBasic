@@ -156,6 +156,8 @@ impl Databases {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(p, flags).map_err(|e| sql_err(&e))?;
     let _ = conn.busy_timeout(Duration::from_secs(2));
+    // Jet enforces relationships; SQLite checks FOREIGN KEY clauses only when each connection asks for it
+    conn.execute_batch("PRAGMA foreign_keys = ON").map_err(|e| sql_err(&e))?;
     // a file that is not a database fails here rather than on the first query
     conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())).map_err(|e| sql_err(&e))?;
     let interrupt = conn.get_interrupt_handle();
@@ -398,8 +400,7 @@ mod tests {
     assert!(dbs.execute(id, "INSERT INTO People (Name) VALUES (?)", &[json!("Ann")]).unwrap_err().starts_with("3022|"));
     assert!(dbs.execute(id, "INSERT INTO People (Age) VALUES (?)", &[json!(1)]).unwrap_err().starts_with("3314|"));
     assert!(dbs.query(id, "SELEKT", &[]).unwrap_err().starts_with("3075|"));
-    // a foreign key violation is 3201
-    dbs.execute(id, "PRAGMA foreign_keys = ON", &[]).unwrap();
+    // foreign keys are enforced, and a violation is 3201
     dbs.execute(id, "CREATE TABLE Pets (Id INTEGER PRIMARY KEY, Owner INTEGER REFERENCES People (Id))", &[]).unwrap();
     assert!(dbs.execute(id, "INSERT INTO Pets (Owner) VALUES (?)", &[json!(999)]).unwrap_err().starts_with("3201|"));
 

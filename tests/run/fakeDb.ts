@@ -48,7 +48,9 @@ export class FakeDb implements DatabaseApi {
 
   async dbOpen(path: string): Promise<number> {
     this.calls.push(`open ${path}`);
-    this.conns.set(++this.next, this.dir ? new DatabaseSync(this.file(path)) : this.db(path));
+    const d = this.dir ? new DatabaseSync(this.file(path)) : this.db(path);
+    d.exec('PRAGMA foreign_keys = ON');   // as db.rs opens
+    this.conns.set(++this.next, d);
     return this.next;
   }
 
