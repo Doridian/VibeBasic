@@ -19,6 +19,7 @@ import { liveContextTokens } from './detect';
 import { buildFixRequest, lineOperands } from './context';
 import { h } from '../ui98/dom';
 import { THINKING_LABELS } from './optionsTab';
+import { effortProfile } from './effortLevels';
 import type { AiSettings } from './settings';
 
 /** How the program did when it was tried. `blocked`: it used something the trial leaves out (network, a database ...). */
@@ -232,7 +233,7 @@ function progressDialog(doc: Document, title: string, info: string, log: readonl
  */
 export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document,
   o: { rounds?: number; trial?: typeof tryProgram; onEvent?: (text: string) => void } = {}): Promise<RunAndFixResult> {
-  const rounds = o.rounds ?? RUN_AND_FIX_ROUNDS;
+  const rounds = o.rounds ?? (settings.effort ? effortProfile(settings.effort).runFixRounds : RUN_AND_FIX_ROUNDS);
   const trial = o.trial ?? tryProgram;
   const project = ide.project;
   const before = new Map<string, string>();   // itemId -> its code before the first fix

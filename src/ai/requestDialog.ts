@@ -7,14 +7,17 @@ import { isMac } from '../platform';
 import { loadReferenceImage, MAX_REFERENCES, type ReferenceImage } from './referenceImages';
 import { OUTPUT_BUDGETS, THINKING_LABELS, THINKING_LEVELS } from './settings';
 import type { Thinking } from './types';
+import { EFFORT_HINTS, EFFORT_LABELS, EFFORT_LEVELS, effortProfile, type EffortLevel } from './effortLevels';
 import './requestDialog.css';
 
 export type RequestScope = 'selection' | 'procedure' | 'file' | 'form';
 export interface AskRequest {
   prompt: string; scope: RequestScope; formPicture: string | null; references: ReferenceImage[];
   minimal: boolean; preserveLayout: boolean; explain: boolean;
-  /** Thinking level and output budget for this request only; undefined: as in Tools > Options > AI. */
+  /** Thinking level and output budget for this request only; undefined: as the Effort says, else as in Tools > Options > AI. */
   thinking?: Thinking; maxTokens?: number;
+  /** How hard the AI works on this request (effortLevels.ts). */
+  effort: EffortLevel;
 }
 interface RequestDialogOptions {
   itemName: string; form: FormDef | null; codeMode: boolean; selection?: string; procName?: string;
@@ -29,7 +32,7 @@ interface RequestDialogOptions {
 export const requestDialogImages = { load: loadReferenceImage };
 
 /** The AI power chosen in the last Ask AI dialog (this session): the next one starts from it. '' is "as in Options", 'max' the model's limit. */
-export const lastPower = { thinking: '' as Thinking | '', maxTokens: '' };
+export const lastPower = { thinking: '' as Thinking | '', maxTokens: '', effort: 'normal' as EffortLevel };
 
 export const formatTokens = (n: number) => (n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : n.toLocaleString('en-US'));
 const BUDGET_HINTS: Record<number, string> = { 4096: 'short answers', 16384: 'one procedure', 65536: 'default', 262144: 'large forms' };
@@ -63,9 +66,13 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   preserve.input.disabled = !o.form;
   if (!o.form) preserve.el.title = 'Layout instructions apply when the code belongs to a form.';
   const explain = check('Explain the changes', false);
+  const effort = h('select', { class: 'ai-effort', 'aria-label': 'Effort' }, ...EFFORT_LEVELS.map(e => h('option', { value: e }, EFFORT_LABELS[e])));
+  effort.value = lastPower.effort;
+  const effortNote = h('div', { class: 'ai-context-note ai-effort-note' });
   const optionsThinking = o.thinking ? THINKING_LABELS[o.thinking] : 'Options';
+  const autoThinking = h('option', { value: '' });
   const thinking = h('select', { class: 'ai-thinking', 'aria-label': 'Thinking' },
-    h('option', { value: '' }, `As in Options (${optionsThinking})`), ...THINKING_LEVELS.map(t => h('option', { value: t }, THINKING_LABELS[t])));
+    autoThinking, ...THINKING_LEVELS.map(t => h('option', { value: t }, THINKING_LABELS[t])));
   thinking.value = lastPower.thinking;
   const budget = h('select', { class: 'ai-budget', 'aria-label': 'Output budget' });
   const powerNote = h('div', { class: 'ai-context-note' });
@@ -74,8 +81,12 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   let wanted = lastPower.maxTokens;   // the budget chosen, kept while the list is rebuilt
   /** The budget list for the model's limit as known now; `checking` while the server is still asked. */
   const fillBudgets = (checking: boolean) => {
-    const options = o.maxTokens && context && o.maxTokens > context ? `${formatTokens(o.maxTokens)} tokens, lowered to the model's limit` : o.maxTokens ? `${formatTokens(o.maxTokens)} tokens` : 'default';
-    budget.replaceChildren(h('option', { value: '' }, `As in Options (${options})`), ...budgetChoices(context).map(c => h('option', { value: c.value }, c.label)));
+    // the Effort may raise the budget above the one in Options (withEffort)
+    const least = effortProfile(effort.value as EffortLevel).minTokens;
+    const raised = !!least && least > (o.maxTokens ?? 0);
+    const tokens = raised ? least : o.maxTokens;
+    const options = tokens && context && tokens > context ? `${formatTokens(tokens)} tokens, lowered to the model's limit` : tokens ? `${formatTokens(tokens)} tokens` : 'default';
+    budget.replaceChildren(h('option', { value: '' }, `${raised ? 'As the Effort says' : 'As in Options'} (${options})`), ...budgetChoices(context).map(c => h('option', { value: c.value }, c.label)));
     budget.value = wanted;
     if (budget.value !== wanted) budget.value = '';
     limitNote.textContent = checking ? "Checking the model's limit..." : context
@@ -83,15 +94,21 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
       : "The server did not say the model's limit. Test Connection in Tools > Options > AI can find it.";
   };
   budget.addEventListener('change', () => { wanted = budget.value; });
-  fillBudgets(o.contextTokens instanceof Promise);
-  if (o.contextTokens instanceof Promise) o.contextTokens.then(n => { if (active) { context = n ?? context; fillBudgets(false); } }, () => { if (active) fillBudgets(false); });
+  let checkingLimit = o.contextTokens instanceof Promise;
+  fillBudgets(checkingLimit);
+  if (o.contextTokens instanceof Promise) o.contextTokens.then(n => { checkingLimit = false; if (active) { context = n ?? context; fillBudgets(false); } }, () => { checkingLimit = false; if (active) fillBudgets(false); });
   const updatePower = () => {
-    const t = (thinking.value || o.thinking) as Thinking | undefined;
+    const level = effort.value as EffortLevel;
+    const byEffort = effortProfile(level).thinking;
+    autoThinking.textContent = byEffort ? `As the Effort says (${THINKING_LABELS[byEffort]})` : `As in Options (${optionsThinking})`;
+    effortNote.textContent = EFFORT_HINTS[level];
+    const t = (thinking.value || byEffort || o.thinking) as Thinking | undefined;
     powerNote.textContent = t === 'none' || t === 'minimal' || t === 'low' ? 'Less thinking: faster and cheaper, but more mistakes on hard tasks.'
       : t === 'high' || t === 'xhigh' ? 'More thinking: slower and uses more tokens; give it a larger output budget.'
       : 'Thinking and the answer share the output budget. Servers that do not take a level use the nearest one.';
   };
   thinking.addEventListener('change', updatePower);
+  effort.addEventListener('change', () => { updatePower(); fillBudgets(checkingLimit); });
   updatePower();
   const thumbnail = h('div', { class: 'ai-form-attachment' });
   const referencesEl = h('div', { class: 'ai-reference-list' });
@@ -119,6 +136,7 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
       h('div', { class: 'ai-context-note' }, 'Reference images: PNG, JPEG or WebP · up to 2 files · 5 MiB each. Click an image to enlarge.'), status),
     h('fieldset', {}, h('legend', {}, 'Instructions'), minimal.el, preserve.el, explain.el),
     h('fieldset', { class: 'ai-power' }, h('legend', {}, 'AI power'),
+      h('label', { class: 'ai-power-row' }, 'Effort:', effort), effortNote,
       h('label', { class: 'ai-power-row' }, 'Thinking:', thinking), h('label', { class: 'ai-power-row' }, 'Output budget:', budget), limitNote, powerNote),
     h('fieldset', {}, h('legend', {}, 'Context to send'), summary, details),
     h('div', { class: 'ai-request-model' }, h('span', { class: 'ai-model-status' }, `Model: ${o.model || 'configured AI server'}`), visionStatus));
@@ -207,9 +225,10 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   }
   active = false;
   if (result !== 'ok' || !box.value.trim()) return null;
-  lastPower.thinking = thinking.value as Thinking | ''; lastPower.maxTokens = budget.value;
+  lastPower.thinking = thinking.value as Thinking | ''; lastPower.maxTokens = budget.value; lastPower.effort = effort.value as EffortLevel;
   return { prompt: box.value.trim(), scope: scope.value as RequestScope, formPicture: include.input.checked ? picture : null,
     references, minimal: minimal.input.checked, preserveLayout: preserve.input.checked, explain: explain.input.checked,
+    effort: effort.value as EffortLevel,
     ...(thinking.value ? { thinking: thinking.value as Thinking } : {}),
     ...(budget.value === 'max' && context ? { maxTokens: context } : budget.value && budget.value !== 'max' ? { maxTokens: Number(budget.value) } : {}) };
 }

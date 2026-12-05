@@ -11,6 +11,7 @@ import { buildMenus, type IdeActions } from './menus';
 import { askAi, askAiAboutError } from '../ai/askDialog';
 import { runAndFixAndReport, runTestAndFix } from '../ai/runAndFix';
 import { wizardDialog } from '../ai/wizardDialog';
+import type { EffortLevel } from '../ai/effortLevels';
 import { showAiLog } from '../ai/aiLog';
 import { getCodeWindow, openCodeWindow, registerCodeActions, type CodeEnv } from './codeWindow';
 import { openDesigner, registerDesignerActions } from './designer';
@@ -76,8 +77,10 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   // the AI Wizard of the New Project dialog: Ask AI on the new Form1 with the wizard's own dialog (description and improvements)
   const runWizard = () => {
     let tryIt = false;
+    let effort: EffortLevel = 'normal';
     void askAi(state, backend, { codeWindowFor: id => getCodeWindow(state, id) }, doc, {
-      prompt: () => wizardDialog(doc, { copy: t => backend.clipboardSetText(t), onRunAndFix: on => { tryIt = on; } }),
+      prompt: () => wizardDialog(doc, { copy: t => backend.clipboardSetText(t), onRunAndFix: on => { tryIt = on; }, onEffort: e => { effort = e; } }),
+      effort: () => effort,
       afterApply: (_id, settings) => (tryIt ? runAndFixAndReport(state, backend, settings, doc) : Promise.resolve()),
     });
   };

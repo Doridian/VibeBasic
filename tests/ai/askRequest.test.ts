@@ -222,7 +222,7 @@ test('AI power in the Ask AI dialog overrides Thinking and Output budget for tha
   expect(b.aiChat.mock.calls[0][4]).toBe('high');
   expect(opts(b, 0).maxTokens).toBe(131072);
   // the next dialog starts from the last choice
-  expect(lastPower).toEqual({ thinking: 'high', maxTokens: '131072' });
+  expect(lastPower).toEqual({ thinking: 'high', maxTokens: '131072', effort: 'normal' });
   lastPower.thinking = ''; lastPower.maxTokens = '';
 });
 test('AI power None sends reasoning effort none', async () => {

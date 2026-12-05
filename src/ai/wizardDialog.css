@@ -19,3 +19,5 @@
 .aiw-copy { display: flex; justify-content: flex-end; margin-top: 6px; }
 .aiw-copy button { min-width: 75px; }
 .aiw-try { margin: 0 2px; }
+.aiw-effort select { min-width: 110px; }
+.aiw-effort-note { color: #444; font-size: 11px; line-height: 13px; }

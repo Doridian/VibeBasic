@@ -29,6 +29,7 @@ import { type ChatMessage, type ContentPart, contentChars, contentText } from '.
 import { autoFixEventNames, isSyntaxProblem, validateCode } from './validate';
 import { showRequestDialog, requestInstructions, type AskRequest } from './requestDialog';
 import { stripThinking } from './clean';
+import { effortProfile, isReviewOk, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
 
 const VB_EXCLAMATION = 48;
 const TITLE = 'VibeBasic';
@@ -136,7 +137,9 @@ export async function exclusive(ide: IdeState, task: () => Promise<void>): Promi
 
 /** `o.prompt`: asks for the request instead of the plain prompt dialog (the AI Wizard's dialog); null cancels.
  *  `o.afterApply`: runs, still as part of this request, once a form-mode proposal was applied (the wizard's run and fix). */
-export interface AskAiOptions { prompt?: () => Promise<string | null>; afterApply?: (itemId: string, settings: AiSettings) => Promise<void> }
+export interface AskAiOptions { prompt?: () => Promise<string | null>; afterApply?: (itemId: string, settings: AiSettings) => Promise<void>;
+  /** The Effort when `prompt` (the AI Wizard) replaces the request dialog, asked once the prompt is given. */
+  effort?: () => EffortLevel | undefined }
 export function askAi(ide: IdeState, backend: Backend, ui: { codeWindowFor(itemId: string): CodeWindow | null }, doc: Document = document,
   o: AskAiOptions = {}): Promise<void> {
   if (ide.mode !== 'design') return Promise.resolve();
@@ -183,8 +186,10 @@ async function askAiNow(ide: IdeState, backend: Backend, ui: { codeWindowFor(ite
     let settings = await Promise.race([Promise.all([withDetected(stored, detecting), limit]).then(([s, n]) => (n ? { ...s, contextTokens: n } : s)), hold.result.then(() => null)]);
     // cancelled, or the IDE changed meanwhile (another project, the program started, the code window closed)
     if (!settings || hold.cancelled() || ide.mode !== 'design' || ide.project !== project || (codeMode && ui.codeWindowFor(itemId) !== codeWin)) return;
+    // the Effort sets the thinking level and the least output budget; what the dialog picked for this request wins
+    settings = withEffort(settings, request ? request.effort : o.effort?.(), request?.thinking);
     if (request) settings = { ...settings, formPicture: request.formPicture || request.references.length ? undefined : 'off',
-      ...(request.thinking ? { thinking: request.thinking } : {}), ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}) };
+      ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}) };
     const applied = await converseAbout(ide, backend, doc, { settings, hold, project, itemId, codeMode, codeWin, prompt, request: request ?? undefined });
     if (applied && !codeMode && o.afterApply && ide.project === project) await o.afterApply(itemId, settings);
   } finally { hold.close(); }
@@ -429,7 +434,7 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
   waitLabel?: string }
 
 /**
- * The shared flow: send `first`, check the answer (one retry at most), show the preview, and on Change... send the conversation
+ * The shared flow: send `first`, check the answer (check-and-fix and review rounds as the Effort says), show the preview, and on Change... send the conversation
  * so far plus the wish. The conversation only grows at the end, so the server's prefix cache keeps working.
  * With `answers`, a question or a reply in prose is shown in the AI Answer dialog; its Ask more... continues the conversation.
  * Every request goes into the AI log. A transient error (no connection, timeout, 5xx) is tried once more after a pause.
@@ -442,6 +447,8 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
   const { ide, backend, settings, doc } = s;
   const project = ide.project;
   const effort = settings.thinking === 'server' ? undefined : settings.thinking;
+  const profile = effortProfile(settings.effort);
+  const budget = conversationBudget(settings.contextTokens, settings.maxTokens);
   const log = new StreamLog();
   const server = `${settings.baseUrl.trim()}|${settings.model.trim()}`;
   const secret = settings.apiKey;
@@ -502,9 +509,12 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     } finally { x.signal?.removeEventListener('abort', relay); }
   };
 
-  /** Follow-up rounds (the check-and-fix retry, Change...) think 'low' with "Fast follow-up rounds"; Server default stays unsent. */
-  const send = (all: ChatMessage[], followUp: boolean, mode: AiLogMode): Start => async (o, ui) => {
-    const level = effort && followUp && settings.fastFollowUp === true ? 'low' : effort;
+  /**
+   * Follow-up rounds (the check-and-fix retry, Change...) think 'low' with "Fast follow-up rounds", unless the Effort is
+   * Thorough or Maximum; Server default stays unsent. `free`: without the structured output (a review may answer "OK").
+   */
+  const send = (all: ChatMessage[], followUp: boolean, mode: AiLogMode, free = false): Start => async (o, ui) => {
+    const level = effort && followUp && settings.fastFollowUp === true && profile.fastFollowUp ? 'low' : effort;
     const partial = { content: '' };
     /** The request; after a loop, with the nudge appended. */
     let current = all;
@@ -552,7 +562,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     };
     const plain = async (messages: ChatMessage[], m: AiLogMode): Promise<string> => {
       const so = co.structured;
-      if (so === undefined || afterLoop || noStructuredOutput.has(server)) return capped(messages, o, m);
+      if (so === undefined || free || afterLoop || noStructuredOutput.has(server)) return capped(messages, o, m);
       const field = settings.serverKind === 'vllm' ? { structuredOutputs: so.structuredOutputs } : { responseFormat: so.responseFormat };
       // the whitespace runaway is stopped as soon as it shows, not at max_tokens
       const inner = new AbortController();
@@ -625,36 +635,63 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     let got = analyse(reply);
     const garbled = (u: Understood<A>, text: string) => !u.result && !(co.answers && isProse(text));
     if (garbled(got, reply) && firstEntry) firstEntry.status = 'not understood';
-    // One retry at most: for the problems the checks found, or (form mode) for an answer that was not usable JSON.
-    const problems = got.result?.problems.length ? got.result.problems : !got.result ? got.refused?.problems : undefined;
-    const complaint = problems?.length
-      ? `Your answer has these problems:\n${problems.map(p => `- ${p}`).join('\n')}\nFix them and answer again in exactly the same format.`
-      : !got.result && got.jsonReason !== null ? `Your answer was not valid JSON (${got.jsonReason}). Answer again with ONLY the JSON object.` : null;
-    if (complaint) {
-      // Keep the first usable answer unless validation improves. Layout problems come with a picture of the proposal.
+    // Check-and-fix rounds (one, or up to the Effort's repairRounds): for the problems the checks found, or (form mode) for an
+    // answer that was not usable JSON. The best answer so far is kept; the rounds stop when one does not get better.
+    const rounds = Math.max(1, profile.repairRounds);
+    for (let r = 1; r <= rounds; r++) {
+      const problems = got.result?.problems.length ? got.result.problems : !got.result ? got.refused?.problems : undefined;
+      const complaint = problems?.length
+        ? `Your answer has these problems:\n${problems.map(p => `- ${p}`).join('\n')}\nFix them and answer again in exactly the same format.`
+        : !got.result && got.jsonReason !== null ? `Your answer was not valid JSON (${got.jsonReason}). Answer again with ONLY the JSON object.` : null;
+      if (!complaint) break;
+      // Layout problems come with a picture of the proposal.
       const picture = got.result?.problems.length && co.complaintPicture && picturesOn(settings) ? await co.complaintPicture(got.result) : null;
-      const followUp: ChatMessage[] = picture
-        ? withPicture([...convo, { role: 'user', content: complaint }], picture, '\nThis is how your proposal looks; fix the listed layout problems.')
-        : [...convo, { role: 'user', content: complaint }];
+      const asked = trimConversation([...convo, { role: 'user', content: complaint }], budget);
+      const followUp: ChatMessage[] = picture ? withPicture(asked, picture, '\nThis is how your proposal looks; fix the listed layout problems.') : asked;
       log.separator();
-      const again = await waitForReply(doc, settings.model, send(followUp, true, 'retry'), log, 'Checking and fixing...');
-      // A cancelled check round keeps the first answer (its problems are listed in the preview), as an error does.
+      const label = rounds > 1 ? `Checking and fixing (round ${r} of ${rounds})...` : 'Checking and fixing...';
+      const again = await waitForReply(doc, settings.model, send(followUp, true, 'retry'), log, label);
+      // A cancelled check round keeps the best answer (its problems are listed in the preview), as an error does.
       if (ide.project !== project || (again.kind === 'cancel' && !got.result)) return { kind: 'cancel' };
-      if (again.kind === 'reply') {
-        const second = analyse(again.text);
-        if (garbled(second, again.text) && lastEntry) lastEntry.status = 'not understood';
-        if (second.result && (!got.result || hasFewerProblems(second.result.problems, got.result.problems))) {
-          got = second; reply = again.text; metrics = again.metrics; convo = [...followUp, { role: 'assistant', content: again.text }];
-        }
-        else if (!got.result) { reply = again.text; got = second; }   // neither was understood: Details shows the latest
+      if (again.kind !== 'reply') break;
+      const second = analyse(again.text);
+      if (garbled(second, again.text) && lastEntry) lastEntry.status = 'not understood';
+      const answered = [...followUp, { role: 'assistant' as const, content: again.text }];
+      if (second.result && (!got.result || hasFewerProblems(second.result.problems, got.result.problems))) {
+        got = second; reply = again.text; metrics = again.metrics; convo = answered;
       }
+      // neither was understood: Details shows the latest, and the next round answers it
+      else if (!got.result) { reply = again.text; got = second; convo = answered; }
+      else break;   // no better than the best so far: more rounds would not help
+    }
+    // Review rounds (Effort Thorough and Maximum): an answer without problems is checked by the model against the request.
+    // "OK" ends them; a corrected answer is taken when the checks find no more problems in it than in the one it replaces.
+    if (got.result && !got.result.problems.length && !co.auto) {
+      let reviewed = false, corrected = 0;
+      for (let r = 1; r <= profile.reviewRounds; r++) {
+        const asked = trimConversation([...convo, { role: 'user', content: REVIEW_REQUEST }], budget);
+        log.separator();
+        const label = profile.reviewRounds > 1 ? `Reviewing the answer (round ${r} of ${profile.reviewRounds})...` : 'Reviewing the answer...';
+        const look = await waitForReply(doc, settings.model, send(asked, true, 'review', true), log, label);
+        if (ide.project !== project) return { kind: 'cancel' };
+        if (look.kind !== 'reply') break;   // cancelled or failed: the answer as it was
+        reviewed = true;
+        if (isReviewOk(stripThinking(look.text))) break;
+        const second = analyse(look.text);
+        if (!second.result || hasFewerProblems(got.result?.problems ?? [], second.result.problems)) {
+          if (lastEntry) lastEntry.status = 'not understood';
+          break;
+        }
+        got = second; reply = look.text; metrics = look.metrics; corrected++;
+        convo = [...asked, { role: 'assistant', content: look.text }];
+      }
+      if (reviewed && got.result) got.result.notes.push(corrected ? `The AI reviewed its answer and corrected it${corrected > 1 ? ` ${corrected} times` : ''}.` : 'The AI reviewed its answer against the request: no changes needed.');
     }
     return { kind: 'done', result: got.result, reply, metrics, messages: convo, answer: !got.result && !!co.answers && isProse(reply) && !got.refused,
       ...(!got.result && got.refused ? { details: got.refused.details } : {}) };
   };
 
   const copy = (text: string) => backend.clipboardSetText(text);
-  const budget = conversationBudget(settings.contextTokens, settings.maxTokens);
   /** The proposal on screen in the preview (null until there is one). */
   let shown: Done<A> | null = null;
   let next: Round<A> = await round(first, false, co.mode, co.question);

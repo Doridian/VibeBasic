@@ -1,3 +1,5 @@
+/** How hard the AI works on one request (effortLevels.ts): thinking, repair rounds, review rounds. */
+export type EffortLevel = 'quick' | 'normal' | 'thorough' | 'max';
 export type Thinking = 'server' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 /** What Test Connection found: "vllm" (GET /models says owned_by "vllm") or "openai" (any other server). */
 export type ServerKind = 'vllm' | 'openai';
@@ -15,6 +17,8 @@ export interface AiSettings {
   vision?: boolean;
   /** "Send form picture": Auto (when the model can see) or Off. Undefined (old settings) means Auto. */
   formPicture?: FormPicture;
+  /** The Effort of the request being made (never stored): undefined means Normal. */
+  effort?: EffortLevel;
 }
 export type FormPicture = 'auto' | 'off';
 /** A model from GET /models: its id and, when the server says, its context size (vLLM max_model_len, or context_length). */
