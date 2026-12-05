@@ -8,7 +8,9 @@ A Visual Basic 6 clone for macOS, Windows and Linux, with the authentic Windows 
 
 Design forms, write VB6 code and run it, in the Windows 98 look you remember.
 
-Like the project? [Support it on Ko-fi](https://ko-fi.com/stigern).
+Like the project? All support helps. Thank you in advance!
+
+<a href="https://ko-fi.com/stigern"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="48"></a>
 
 ## What it does
 
@@ -123,9 +125,9 @@ The look is inspired by Visual Basic 6 and Windows 98. The UI uses [98.css](http
 
 ## Support the project
 
-If you like VibeBasic and want to support its development, you can buy me a coffee on Ko-fi. Every donation is appreciated.
+If you like VibeBasic and want to support its development, you can buy me a coffee on Ko-fi. All support helps. Thank you in advance!
 
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/stigern)
+<a href="https://ko-fi.com/stigern"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="48"></a>
 
 ## License
 
