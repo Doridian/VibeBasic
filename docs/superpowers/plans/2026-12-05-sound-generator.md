@@ -94,7 +94,7 @@ Sfx1.SaveWav "boom", App.Path & "\boom.wav"
 - [x] No audio device: everything is silent and never throws (as Beep today); runAndFix and tests run muted.
 - [x] A bad recipe at run time raises a VB error (5, "Invalid procedure call or argument: unknown sound preset 'lazer' (did you mean 'laser'?)") so Run, Test and Fix with AI sees it.
 - [x] Run, Test and Fix with AI runs the program silent (`SessionCallbacks.silent`): no sound while the AI tests it.
-- [ ] Works in the standalone build from Make App (check on Windows; Linux webkit audio too).
+- [x] Works in the standalone build from Make App on Windows: a made SoundTest.exe played PlayNotes, then win from Done, and Coin on a click; WebView2 runs an AudioContext without a user gesture. (Linux WebKitGTK and macOS not checked yet.)
 
 ### Task 4: Sound designer dialog
 **Files:** `src/ide/soundDesigner.ts` (+ css), opened from the `Sounds` property's `...` button and by double-click on the control.
@@ -114,7 +114,7 @@ Sfx1.SaveWav "boom", App.Path & "\boom.wav"
 ### Task 6: Music (phase 2)
 **Files:** `src/audio/notes.ts`, `PlayNotes` on the control.
 - [x] A small note language: `T` tempo, `O` octave, `<` `>`, `L` length, notes `A-G` with `#`/`-` and length, `R` rest, `V` volume, `W` wave. Same strict parser with good errors.
-- [ ] Presets `win` and `lose` may use it internally. (Left as they are: their `steps` jingles already work, and changing them would change how existing programs sound.)
+- [x] Presets `win` and `lose` are tunes in the note language (`PRESETS[...].notes`); pitch transposes them, length stretches them, and wave, volume, repeat, vibrato, duty and the filters apply.
 - [x] Music works wherever a recipe does (`notes:...` in Sounds, Play, PlayLoop, Define, SaveWav), the AI notes teach it, the answer checks catch wrong notes, and the sound designer shows and plays it.
 
 ### Task 7: Docs and examples

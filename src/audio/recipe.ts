@@ -89,7 +89,9 @@ const BASE: SoundSpec = {
 };
 
 /** The presets: a starting point each, described for the AI and the sound designer. */
-export const PRESETS: Readonly<Record<string, { about: string; spec: Partial<SoundSpec> }>> = {
+/** A preset; `notes` makes it a tune (notes.ts) whose length is `spec.length`: pitch, length, wave, volume, repeat, vibrato,
+ *  duty and the filters of a recipe apply to it. */
+export const PRESETS: Readonly<Record<string, { about: string; spec: Partial<SoundSpec>; notes?: string }>> = {
   coin: { about: 'a coin or point: a quick bright ding-ding', spec: { freq: 988, length: 0.3, arp: 5, arpAt: 0.2, release: 0.22 } },
   pickup: { about: 'picking up an item', spec: { freq: 660, length: 0.16, arp: 12, arpAt: 0.35, release: 0.1, duty: 0.4 } },
   jump: { about: 'a jump: a rising blip', spec: { freq: 300, slide: 12, length: 0.25, duty: 0.25, release: 0.12 } },
@@ -106,8 +108,8 @@ export const PRESETS: Readonly<Record<string, { about: string; spec: Partial<Sou
   step: { about: 'a footstep', spec: { wave: 'noise', freq: 600, length: 0.05, release: 0.04, lowpass: 1500 } },
   bounce: { about: 'a ball bouncing', spec: { wave: 'triangle', freq: 180, slide: 14, length: 0.18, release: 0.12 } },
   alarm: { about: 'an alarm or warning: two tones, repeated', spec: { freq: 880, length: 0.25, arp: -5, arpAt: 0.5, release: 0.02, repeat: 4, volume: 0.6 } },
-  win: { about: 'winning or a level done: a happy jingle', spec: { freq: 523, steps: [0, 4, 7, 12], length: 0.6, release: 0.2, vibrato: 0.3, duty: 0.4 } },
-  lose: { about: 'game over: a sad falling jingle', spec: { wave: 'triangle', freq: 392, steps: [0, -1, -2, -3], length: 1.2, vibrato: 0.5, vibratoRate: 5, release: 0.4 } },
+  win: { about: 'winning or a level done: a happy rising tune', spec: { freq: 523, length: 1.2, release: 0.2, duty: 0.4 }, notes: 'T150 O5 L16 CEG >C8 <G >C4.' },
+  lose: { about: 'game over: a sad falling tune', spec: { wave: 'triangle', freq: 392, length: 1.75, vibrato: 0.3, vibratoRate: 5, release: 0.4 }, notes: 'T120 O4 L8 G F# F E2' },
   tone: { about: 'a plain tone to shape yourself (with freq, wave, length)', spec: { wave: 'sine', freq: 440, length: 0.3, release: 0.08 } },
 };
 

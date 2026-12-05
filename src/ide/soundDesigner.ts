@@ -234,7 +234,7 @@ export async function editSounds(env: CustomEditorEnv): Promise<void> {
       s.input.value = String(toPos(s.d, v));
       s.value.textContent = String(Number(v.toPrecision(3)));
     }
-    drawWave(canvas, renderSpec(r.spec, 8000));
+    drawWave(canvas, renderSound(it.recipe, 8000).samples);
   };
   /** Sets the selected sound's recipe from a spec (the sliders, Wave, Mutate). */
   const setSpec = (spec: SoundSpec) => {

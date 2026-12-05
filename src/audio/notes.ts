@@ -8,7 +8,7 @@
 //   A-G  a note, then # or + (sharp) or - (flat), a length, dots  R n or P n  a rest, with a length and dots
 //   N n  note number 1 to 84 (N0 is a rest)                       W name  wave: square, saw, triangle, sine, noise
 //   MS MN ML  staccato, normal, legato                            spaces and | (bar lines) are ignored
-import { closest, presetSpec, WAVES, type Wave } from './recipe';
+import { closest, presetSpec, WAVES, type SoundSpec, type Wave } from './recipe';
 import { renderSpec, SAMPLE_RATE } from './synth';
 
 /** The longest song: anything after it is cut with a warning. */
@@ -111,19 +111,39 @@ export function parseNotes(text: string): ParsedNotes {
   return { song: errors.length ? null : { notes, length: t }, errors, warnings };
 }
 
-/** The samples of a song: each note an envelope-shaped tone of its wave, added together. */
-export function renderSong(song: Song, rate = SAMPLE_RATE): Float32Array {
+/** The samples of a song: each note an envelope-shaped tone of its wave, added together; `voice` sets the tone of every note
+ *  (vibrato, duty, filters, crush). */
+export function renderSong(song: Song, rate = SAMPLE_RATE, voice: Partial<SoundSpec> = {}): Float32Array {
   const tail = 0.05;
   const out = new Float32Array(Math.max(1, Math.ceil((song.length + tail) * rate)));
   const base = presetSpec('tone');
   song.notes.forEach((n, k) => {
-    const spec = { ...base, wave: n.wave, freq: n.freq, length: Math.max(0.02, n.length), slide: 0, steps: [], arp: 0, vibrato: 0,
+    const spec = { ...base, ...voice, wave: n.wave, freq: n.freq, length: Math.max(0.02, n.length), slide: 0, steps: [], arp: 0, vibrato: voice.vibrato ?? 0,
       attack: 0.005, decay: Math.min(0.08, n.length / 4), sustain: 0.6, release: Math.min(0.06, n.length / 3), repeat: 1, volume: n.volume / 100, seed: k + 1 };
     const s = renderSpec(spec, rate);
     const at = Math.round(n.start * rate);
     for (let j = 0; j < s.length && at + j < out.length; j++) out[at + j] += s[j];
   });
   for (let j = 0; j < out.length; j++) out[j] = Math.max(-1, Math.min(1, out[j]));
+  return out;
+}
+
+/**
+ * The samples of a tune preset (win, lose) played as the recipe `spec` says: its frequency against the preset's transposes the
+ * tune, its length stretches it, wave and volume replace the notes', repeat plays it again, and vibrato, duty, the filters and
+ * crush shape every note.
+ */
+export function renderTune(tune: string, spec: SoundSpec, preset: SoundSpec, rate = SAMPLE_RATE): Float32Array {
+  const song = parseNotes(tune).song;
+  if (!song) throw new Error(`The tune "${tune}" is wrong.`);
+  const ratio = spec.freq / preset.freq, scale = spec.length / song.length, level = preset.volume ? spec.volume / preset.volume : 1;
+  const one = renderSong({
+    length: song.length * scale,
+    notes: song.notes.map(n => ({ start: n.start * scale, length: n.length * scale, freq: Math.max(20, Math.min(8000, n.freq * ratio)), wave: spec.wave, volume: Math.min(100, n.volume * level) })),
+  }, rate, { duty: spec.duty, vibrato: spec.vibrato, vibratoRate: spec.vibratoRate, lowpass: spec.lowpass, highpass: spec.highpass, crush: spec.crush });
+  if (spec.repeat <= 1) return one;
+  const pass = Math.round(song.length * scale * rate), out = new Float32Array(pass * (spec.repeat - 1) + one.length);
+  for (let k = 0; k < spec.repeat; k++) for (let j = 0; j < one.length; j++) out[k * pass + j] = Math.max(-1, Math.min(1, out[k * pass + j] + one[j]));
   return out;
 }
 

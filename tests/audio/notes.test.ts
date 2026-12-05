@@ -59,3 +59,25 @@ test('checkSound and renderSound take a recipe or music', () => {
   expect(renderSound('notes:T120 C', SAMPLE_RATE).samples!.length).toBe(Math.ceil(0.55 * SAMPLE_RATE));
   expect(renderSound('notes:', SAMPLE_RATE)).toEqual({ samples: null, error: expect.stringMatching(/no notes/) });
 });
+
+test('win and lose are tunes; pitch transposes them, length stretches them, repeat plays them again', async () => {
+  const { PRESETS, presetSpec } = await import('../../src/audio/recipe');
+  for (const p of ['win', 'lose']) {
+    const r = parseNotes(PRESETS[p].notes!);
+    expect(r.errors, p).toEqual([]);
+    expect(r.song!.length, p).toBeCloseTo(presetSpec(p).length, 9);   // the preset's length is the tune's
+  }
+  const rate = 8000;
+  const win = renderSound('win', rate).samples!;
+  expect(win.length).toBe(Math.ceil((1.2 + 0.05) * rate));
+  expect(renderSound('win:length=2.4', rate).samples!.length).toBe(Math.ceil((2.4 + 0.05) * rate));
+  expect(renderSound('lose:repeat=2', rate).samples!.length).toBe(Math.round(1.75 * rate) + Math.ceil((1.75 + 0.05) * rate));
+  expect(renderSound('win:pitch=2', rate).samples).not.toEqual(win);
+  const peak = (a: Float32Array) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  expect(peak(renderSound('win:volume=0.4', rate).samples!)).toBeLessThan(peak(win));
+  // the first note of win is C5: count the zero crossings of its first 0.08 s (square wave, 523 Hz: about 84)
+  const head = win.slice(0, Math.round(0.08 * rate));
+  let crossings = 0;
+  for (let i = 1; i < head.length; i++) if ((head[i - 1] < 0) !== (head[i] < 0)) crossings++;
+  expect(Math.abs(crossings - 2 * 523 * 0.08)).toBeLessThan(12);
+});
