@@ -40,13 +40,17 @@ Like the project? All support helps. Thank you in advance!
   - **Effort** sets how hard the AI works: from Quick to Maximum, where it plans, tests and reviews its own answer.
   - With a vision model the AI sees your form. Every change is shown as a preview first and can be undone in one step.
 
-![The AI Wizard: a program description, look and improvements, and the request the AI gets](docs/images/ai-wizard.jpg)
+![The AI Wizard: a program description, look, improvements, Effort and the request the AI gets](docs/images/ai-wizard.jpg)
 
 The **AI Wizard** turns a description into a new program; the request it will send updates as you choose.
 
-![Ask AI in a code window: the request, what to work on, images, instructions and the context to send](docs/images/ask-ai.jpg)
+![Ask AI in a code window: the request, what to work on, images, instructions, AI power and the context to send](docs/images/ask-ai.jpg)
 
-**Ask AI** changes the code or form you are working on, and shows exactly what it will send.
+**Ask AI** changes the code or form you are working on, and shows exactly what it will send. **Effort** sets how hard the AI works on it.
+
+<img src="docs/images/gameview.png" width="684" alt="A small game made with GameView: a rocket dodging falling rocks, with stars, a score and a game window in the Windows 98 look">
+
+**GameView** runs 2D games in your program. This one is about 40 lines of VB code.
 
 ## Download
 
