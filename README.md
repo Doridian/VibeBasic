@@ -25,13 +25,14 @@ Like the project? All support helps. Thank you in advance!
 - **Run and debug:** F5 runs the program in real windows, with breakpoints, stepping, the Immediate, Locals, Watch and Call Stack windows, and Edit and Continue.
 - **Open VB6 projects:** reads `.vbp` projects with their `.frm`, `.frx`, `.bas` and `.cls` files.
 - **Make app:** builds a standalone program: an `.app` on macOS, a single `.exe` on Windows, an executable on Linux.
-- **Controls:** 59 control types. Turn on more under **Project > Components (Ctrl+T)**:
+- **Controls:** 60 control types. Turn on more under **Project > Components (Ctrl+T)**:
   - Common Controls: TreeView, ListView, Toolbar, StatusBar, ImageList, CoolBar, DTPicker, Calendar and more.
   - Media and data: MSFlexGrid, MSChart, RichTextBox, MaskedEdit and MediaPlayer.
   - Networking: WebBrowser, Inet and Winsock.
   - Serial ports: MSComm, for an Arduino or a 3D printer over USB.
   - Databases: Data, ADO Data, DataGrid, DataList and DataCombo, on SQLite files.
   - Sheridan 3D controls and Microsoft Agent, with characters of its own.
+  - **GameView**, VibeBasic's own control for 2D games: sprites that move, collide and animate, keyboard and mouse, and a camera. Sprites can be shapes, text or emoji, so no picture files are needed.
 - **AI assistant:** works with any OpenAI-compatible server: local ones such as Ollama, LM Studio or vLLM, or cloud services such as DeepSeek, OpenRouter or OpenAI:
   - **AI Wizard** builds a whole program from your description.
   - **Ask AI** (Ctrl+I) writes code or lays out controls, and suggests a fix when the program stops on an error.
