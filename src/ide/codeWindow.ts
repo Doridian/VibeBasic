@@ -14,7 +14,7 @@ import { formEvents, formObjectName } from '../model/mdi';
 import { buildEventStub, findProcedureRange, insertProcedure, listProcedures, procLabel } from '../model/procedures';
 import type { ControlType, FormDef, Project } from '../model/types';
 import { isMac } from '../platform';
-import { compileErrorBox } from '../ui98/dialogs';
+import { compileErrorBox, messageBox98 } from '../ui98/dialogs';
 import { createCombo, type Combo } from '../ui98/combo';
 import { h } from '../ui98/dom';
 import { createMdiWindow, type MdiWindow } from '../ui98/mdiWindow';
@@ -305,20 +305,26 @@ export function getCodeWindow(ide: IdeState, itemId: string): CodeWindow | null 
 const clip = (): Clipboard | undefined => (globalThis.navigator as Navigator | undefined)?.clipboard;
 const selectedText = (v: EditorView): string => { const r = v.state.selection.main; return v.state.sliceDoc(r.from, r.to); };
 
-export async function editCopy(v: EditorView): Promise<void> {
-  const t = selectedText(v);
-  if (!t) { v.focus(); return; }
-  const c = clip();
-  let done = false;
-  if (c?.writeText) { try { await c.writeText(t); done = true; } catch { /* fall back */ } }
+export async function editCopy(v: EditorView): Promise<boolean> {
+  const { doc, selection } = v.state;
+  const text = selectedText(v);
   v.focus();
-  if (!done) v.dom.ownerDocument.execCommand?.('copy');
+  if (!text) return false;
+  const clipboard = clip();
+  if (clipboard?.writeText) {
+    try { await clipboard.writeText(text); return true; } catch { /* try native copy with the original selection */ }
+  }
+  if (!v.hasFocus || !v.dom.isConnected || v.state.doc !== doc || !selection.eq(v.state.selection)) return false;
+  try { if (v.dom.ownerDocument.execCommand?.('copy')) return true; } catch { /* clipboard access denied */ }
+  void messageBox98(v.dom.ownerDocument, { title: 'VibeBasic', prompt: 'Could not copy the selected text to the clipboard.', buttons: 48 });
+  return false;
 }
 export async function editCut(v: EditorView): Promise<void> {
-  if (v.state.readOnly || !selectedText(v)) { v.focus(); return; }
-  await editCopy(v);
-  v.dispatch(v.state.replaceSelection(''));
-  v.focus();
+  const { doc, selection } = v.state;
+  if (v.state.readOnly || selection.main.empty) { v.focus(); return; }
+  if (!await editCopy(v)) return;
+  if (!v.dom.isConnected || v.state.readOnly || v.state.doc !== doc || !selection.eq(v.state.selection)) return;
+  v.dispatch({ changes: { from: selection.main.from, to: selection.main.to } });
 }
 export async function editPaste(v: EditorView): Promise<void> {
   if (v.state.readOnly) { v.focus(); return; }
@@ -451,12 +457,16 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     procCombo.setValue(r ? r.ev : p ? procLabel(p) : DECLS);
   }
 
+  let knownCache: { doc: EditorState['doc']; names: Map<string, string> } | undefined;
   const known = (): Map<string, string> => {
+    const doc = view.state.doc;
+    if (knownCache?.doc === doc) return knownCache.names;
     const m = collectIdentifiers(src());
     const f = form();
     for (const c of controls()) m.set(c.name.toLowerCase(), c.name);
     for (const fm of ide.project.forms) m.set(fm.name.toLowerCase(), fm.name);
     if (f) m.set(formObjectName(f).toLowerCase(), formObjectName(f));
+    knownCache = { doc, names: m };
     return m;
   };
   const logicalRange = (doc: EditorState['doc'], n: number): [number, number] => {
@@ -600,10 +610,15 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
   });
 
   // ---- window / model sync -----------------------------------------------------------------------------------------
-  const setActive = () => { ide.setActiveView({ kind: 'code', itemId }); if (view) syncSelection(view); };
+  const setActive = () => {
+    if (ide.activeView.kind !== 'code' || ide.activeView.itemId !== itemId) ide.setActiveView({ kind: 'code', itemId });
+    if (view) syncSelection(view);
+  };
+  win.el.addEventListener('mdiactivate', setActive);
   win.el.addEventListener('focusin', setActive);
   win.el.addEventListener('mousedown', setActive);
   const onProject = () => {
+    knownCache = undefined;   // form and control names also affect prettification
     const it = item();
     if (!it) { win.close(); return; }
     win.setTitle(title());
@@ -638,6 +653,7 @@ export function openCodeWindow(ide: IdeState, itemId: string, env?: CodeEnv): Co
     const lines = bpLines(view.state);
     if (lines.length) saved(ide).set(itemId, lines);
     view.destroy();
+    if (ide.activeView.kind === 'code' && ide.activeView.itemId === itemId) ide.setActiveView({ kind: 'none' });
     return true;
   };
 

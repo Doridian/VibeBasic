@@ -405,3 +405,35 @@ test('a command clones only the props of the controls it changed (perf: no clone
   clone.mockRestore();
   expect(client.querySelectorAll('.vb-ctl')[3].textContent).toContain('Hi');
 });
+
+test('Make Same Size uses the last eligible control when a vertical Line is primary', () => {
+  const a = add('CommandButton', 0, 0, 900, 300), b = add('TextBox', 0, 600, 1200, 400);
+  const line = add('Line', 100, 100, 0, 600);
+  const [button, text, actualLine] = form().controls;
+  Object.assign(actualLine.props, { X1: 100, X2: 100, Y1: 100, Y2: 700 });
+  const endpoints = { ...actualLine.props };
+  ide.setSelection({ formId: form().id, ids: [a.id, b.id, line.id] });
+  actions.sameBoth();
+  expect(button.props).toMatchObject({ Width: 1200, Height: 400 });
+  expect(text.props).toMatchObject({ Width: 1200, Height: 400 });
+  expect(actualLine.props).toEqual(endpoints);
+  ide.stack.undo();
+  expect(button.props).toMatchObject({ Width: 900, Height: 300 });
+});
+
+test('paste appends the source tab order while preserving z-order and parent links', async () => {
+  add('CommandButton', 0, 0);
+  const frame = newControl(form(), 'Frame', { left: 0, top: 0 }, null);
+  const child = newControl(form(), 'TextBox', { left: 30, top: 30 }, frame.id);
+  const other = newControl(form(), 'TextBox', { left: 200, top: 300 }, null);
+  other.name = 'Other';
+  [frame.props.TabIndex, child.props.TabIndex, other.props.TabIndex] = [7, 2, 4];
+  await pasteControls(ide, form().id, [frame, child, other]);
+  const pasted = form().controls.slice(1);
+  expect(pasted.map(c => c.name)).toEqual([frame.name, child.name, 'Other']);
+  expect(pasted.map(c => c.props.TabIndex)).toEqual([3, 1, 2]);
+  expect(pasted[1].parentId).toBe(pasted[0].id);
+  ide.stack.undo();
+  ide.stack.redo();
+  expect(form().controls.map(c => c.props.TabIndex)).toEqual([0, 3, 1, 2]);
+});

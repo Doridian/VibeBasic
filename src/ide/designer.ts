@@ -58,11 +58,12 @@ export function tabFor(form: FormDef, parentId: string | null): number | undefin
 
 /** Selected ids that still exist, minus those whose ancestor is also selected (the ancestor carries them). */
 function topLevelOf(form: FormDef, ids: string[]): string[] {
-  const set = new Set(ids), map = new Map(form.controls.map(c => [c.id, c]));
-  return ids.filter(id => {
-    for (let p = map.get(id)?.parentId, n = 0; p && n < 64; p = map.get(p)?.parentId, n++) if (set.has(p)) return false;
-    return map.has(id);
-  });
+  const set = new Set(ids);
+  return withControlIndex(form, () => ids.filter(id => {
+    const control = controlById(form, id);
+    for (let p = control?.parentId, n = 0; p && n < 64; p = controlById(form, p)?.parentId, n++) if (set.has(p)) return false;
+    return !!control;
+  }));
 }
 
 /** A PictureBox drawn on an MDI form aligns to the top (VB6). */
@@ -317,9 +318,9 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
 
   function startMove(e: MouseEvent, form: FormDef, primaryId: string): void {
     const ids = topLevelOf(form, selectedIds());
-    const movable = [primaryId, ...ids.filter(i => i !== primaryId)].filter(i => ids.includes(i));
+    const movable = ids.includes(primaryId) ? [primaryId, ...ids.filter(i => i !== primaryId)] : ids;
     if (!movable.length) return;
-    const orig = movable.map(id => ({ id, abs: absoluteRect(form, id), parentId: form.controls.find(c => c.id === id)!.parentId }));
+    const orig = withControlIndex(form, () => movable.map(id => ({ id, abs: absoluteRect(form, id), parentId: controlById(form, id)!.parentId })));
     let result: { parentId: string | null; rects: Rect[] } | null = null;
     track(e, (dx, dy, ev) => {
       const p = toTwips(ev);
@@ -333,14 +334,15 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
       if (!moved || !result) return;
       const { parentId, rects } = result as { parentId: string | null; rects: Rect[] };
       const sameParent = orig.every(o => o.parentId === parentId);
-      const unchanged = sameParent && orig.every((o, i) => {
-        const c = form.controls.find(x => x.id === o.id)!;
-        return controlPos(c).left === rects[i].left && controlPos(c).top === rects[i].top;
-      });
+      const unchanged = sameParent && withControlIndex(form, () => orig.every((o, i) => {
+        const pos = controlPos(controlById(form, o.id)!);
+        return pos.left === rects[i].left && pos.top === rects[i].top;
+      }));
       if (unchanged) return;
+      const tab = sameParent ? undefined : tabFor(form, parentId);
       ide.stack.execute(sameParent
         ? moveResizeCmd(formId, orig.map((o, i) => ({ id: o.id, ...rects[i] })))
-        : reparentCmd(formId, orig.map((o, i) => ({ id: o.id, parentId, left: rects[i].left, top: rects[i].top, tab: tabFor(form, parentId) }))));
+        : reparentCmd(formId, orig.map((o, i) => ({ id: o.id, parentId, left: rects[i].left, top: rects[i].top, tab }))));
     });
   }
 
@@ -458,10 +460,9 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
       if (t !== null && t !== Number(hitDef.props.Tab)) ide.stack.execute(setPropertyCmd(formId, hit, 'Tab', t));
     }
     const ids = selectedIds();
-    const parentOf = (id: string) => form.controls.find(c => c.id === id)?.parentId ?? null;
     if (ctrlLike(e) || e.shiftKey) {
       select(ids.includes(hit) ? ids.filter(i => i !== hit)
-        : [...ids.filter(i => parentOf(i) === parentOf(hit)), hit]);
+        : [...withControlIndex(form, () => ids.filter(id => controlById(form, id)?.parentId === hitDef?.parentId)), hit]);
       return;
     }
     if (!ids.includes(hit)) select([hit]);
@@ -504,7 +505,7 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
     if (!ids.length) return;
     ev.preventDefault();
     const so = snapOpts(ide), gy = so.gridY ?? so.grid;
-    const defs = ids.map(i => form.controls.find(c => c.id === i)!);
+    const defs = withControlIndex(form, () => ids.map(id => controlById(form, id)!));
     if (ctrl) {
       ide.stack.execute(moveResizeCmd(formId, defs.map(c => {
         const r = relRect(c);
@@ -555,6 +556,11 @@ export function openDesigner(ide: IdeState, formId: string, env: DesignerEnv): M
     ide.on('options', () => { if (!closed) surface.setGrid(grid()); }),
     ide.on('tool', () => { if (!closed) stage.classList.toggle('dsg-draw', ide.currentTool !== 'Pointer'); }),
   ];
+  win.el.addEventListener('mdiactivate', () => {
+    // Undo can remove the selected form. Keep that selection cleared as its neighbor is revealed.
+    if (ide.selection) activate();
+    else ide.setActiveView({ kind: 'designer', formId });
+  });
   win.el.addEventListener('mousedown', activate, true);
   win.onClose = () => {
     cancel?.();
@@ -602,7 +608,6 @@ export async function pasteControls(ide: IdeState, formId: string, defs: Control
   const renames: Command[] = [];
   const answers = new Map<string, boolean>();
   const fresh: ControlDef[] = [];
-  let nextTab = form.controls.reduce((m, c) => (typeof c.props.TabIndex === 'number' ? Math.max(m, c.props.TabIndex + 1) : m), 0);
   const lowestFree = (name: string): number => {
     const used = new Set(work.filter(w => w.name.toLowerCase() === name.toLowerCase()).map(w => w.index));
     let i = 0;
@@ -618,7 +623,6 @@ export async function pasteControls(ide: IdeState, formId: string, defs: Control
       setControlPos(nd, q.left - minL, q.top - minT + offsetTop);
       if (tab !== undefined) nd.tab = tab; else delete nd.tab;
     }
-    if (typeof nd.props.TabIndex === 'number') nd.props.TabIndex = nextTab++;
     const same = work.filter(w => w.name.toLowerCase() === d.name.toLowerCase());
     const fresh_ = () => { nd.name = nextDefaultName({ ...form, controls: work }, d.type); nd.index = null; };
     if (same.length) {
@@ -641,6 +645,10 @@ export async function pasteControls(ide: IdeState, formId: string, defs: Control
     work.push(nd);
     fresh.push(nd);
   }
+  let nextTab = form.controls.reduce((m, c) => (typeof c.props.TabIndex === 'number' ? Math.max(m, c.props.TabIndex + 1) : m), 0);
+  // Sort a separate list for keyboard traversal. The insertion order of fresh determines z-order.
+  const tabOrder = fresh.filter(c => typeof c.props.TabIndex === 'number').sort((a, b) => Number(a.props.TabIndex) - Number(b.props.TabIndex));
+  for (const c of tabOrder) c.props.TabIndex = nextTab++;
   // a pasted ImageList / Data control that got a new name: the controls pasted with it follow (what still names the old
   // one is on the form already, or was not pasted)
   const follow = defs.flatMap((d, i) => {
@@ -719,23 +727,24 @@ export function registerDesignerActions(ide: IdeState, actions: IdeActions, refr
     });
     ide.setSelection({ formId: c.form.id, ids });
   };
-  const absOf = (form: FormDef, ids: string[]) => ids.map(id => absoluteRect(form, id));
   const align = (how: AlignHow) => withIds(2, (form, ids) => {
-    const abs = absOf(form, ids), out = alignRects(abs, how);
-    ide.stack.execute(moveResizeCmd(form.id, ids.map((id, i) => {
-      const c = form.controls.find(x => x.id === id)!, r = relRect(c);
-      return { id, ...r, left: r.left + out[i].left - abs[i].left, top: r.top + out[i].top - abs[i].top };
-    })));
+    const rects = withControlIndex(form, () => {
+      const abs = ids.map(id => absoluteRect(form, id)), out = alignRects(abs, how);
+      return ids.map((id, i) => {
+        const r = relRect(controlById(form, id)!);
+        return { id, ...r, left: r.left + out[i].left - abs[i].left, top: r.top + out[i].top - abs[i].top };
+      });
+    });
+    ide.stack.execute(moveResizeCmd(form.id, rects));
   });
   Object.assign(actions, {
     alignLefts: align('lefts'), alignCenters: align('centers'), alignRights: align('rights'),
     alignTops: align('tops'), alignMiddles: align('middles'), alignBottoms: align('bottoms'),
   });
   const same = (w: boolean, hh: boolean) => withIds(2, (form, ids) => {
-    const defs = ids.map(id => form.controls.find(c => c.id === id)!);
-    const p = relRect(defs[defs.length - 1]);
-    const sized = defs.filter(hasSize);
+    const sized = withControlIndex(form, () => ids.map(id => controlById(form, id)!).filter(hasSize));
     if (sized.length < 2) return;
+    const p = relRect(sized[sized.length - 1]);
     ide.stack.execute(moveResizeCmd(form.id, sized.map(c => {
       const r = relRect(c);
       return { id: c.id, ...r, width: w ? p.width : r.width, height: hh ? p.height : r.height };

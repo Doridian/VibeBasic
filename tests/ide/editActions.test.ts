@@ -8,6 +8,7 @@ import { startIde, type Ide } from '../../src/ide/main';
 import { openCodeWindow } from '../../src/ide/codeWindow';
 import { addControlsCmd } from '../../src/model/commands';
 import { newControl } from '../../src/model/controls';
+import { serializeProject } from '../../src/model/serialize';
 import { buildToolbarItems } from '../../src/ide/toolbarItems';
 import { buildMenus } from '../../src/ide/menus';
 import type { MenuItem } from '../../src/ui98/menubar';
@@ -161,4 +162,94 @@ test('every enabled menu item and toolbar button has a registered action', () =>
     }
   }
   expect(missing).toEqual([]);
+});
+
+test('Cut keeps the selection and reports a failed clipboard write', async () => {
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+  document.execCommand = vi.fn(() => false);
+  view.dispatch({ selection: { anchor: 0, head: 5 } });
+  ide.actions.cut();
+  await flush();
+  expect(view.state.doc.toString()).toBe('hello world');
+  expect(document.querySelector('.dlg98')?.textContent).toMatch(/clipboard/i);
+});
+
+test('Cut preserves the document when the selection changes during copying', async () => {
+  let finish!: () => void;
+  vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async t => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    clipText = t;
+  });
+  view.dispatch({ selection: { anchor: 0, head: 5 } });
+  ide.actions.cut();
+  view.dispatch({ selection: { anchor: 6, head: 11 } });
+  finish();
+  await flush();
+  expect(clipText).toBe('hello');
+  expect(view.state.doc.toString()).toBe('hello world');
+});
+
+test('Cut accepts a successful fallback copy', async () => {
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+  document.execCommand = vi.fn(() => true);
+  view.dispatch({ selection: { anchor: 0, head: 5 } });
+  ide.actions.cut();
+  await flush();
+  expect(view.state.doc.toString()).toBe(' world');
+});
+
+test('closing the active code window restores designer commands and closing the last code window clears them', () => {
+  const closeActive = () => root.querySelector<HTMLElement>('.mdi98.active [aria-label="Close"]')!.click();
+  closeActive();
+  expect(ide.state.activeView).toEqual({ kind: 'designer', formId: form().id });
+  expect(enabled('Find')).toBe(false);
+  closeActive();
+  ide.actions.viewCode(form().id);
+  closeActive();
+  expect(ide.state.activeView).toEqual({ kind: 'none' });
+});
+
+test('Save writes the confirmed array only after the rename dialog is answered', async () => {
+  const write = vi.spyOn(BrowserBackend.prototype, 'writeTextFile').mockResolvedValue();
+  try {
+    ide.state.filePath = '/current.vbb';
+    ide.actions.viewObject();
+    for (let n = 0; n < 2; n++) {
+      const control = newControl(form(), 'CommandButton', { left: n * 120, top: 0 }, null);
+      ide.state.stack.execute(addControlsCmd(form().id, [control]));
+    }
+    ide.state.setSelection({ formId: form().id, ids: [form().controls[0].id] });
+    const row = () => root.querySelector<HTMLElement>('.pw98-row[data-prop="(Name)"]')!;
+    row().click();
+    row().querySelector('input')!.value = 'Command2';
+    ide.actions.saveProject();
+    expect(write).not.toHaveBeenCalled();
+    const yes = [...document.querySelectorAll<HTMLButtonElement>('.dlg98 button')].find(b => b.textContent === 'Yes')!;
+    yes.click();
+    await flush();
+    expect(JSON.parse(write.mock.calls[0][1]).forms[0].controls.map((c: { index: number }) => c.index)).toEqual([1, 0]);
+  } finally { write.mockRestore(); }
+});
+
+test('Open checks property text typed while the file is loading', async () => {
+  // Give Open a clean project and hold the file read while editing the designer.
+  ide.actions.viewObject();
+  ide.state.stack.markSaved();
+  let finish!: (text: string) => void;
+  const read = vi.spyOn(BrowserBackend.prototype, 'readTextFile').mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    const incoming = serializeProject({ ...ide.state.project, name: 'Incoming' });
+    ide.actions.openRecent('/later.vbb');
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    const row = () => root.querySelector<HTMLElement>('.pw98-row[data-prop="Caption"]')!;
+    row().click();
+    row().querySelector('input')!.value = 'Late caption';
+    finish(incoming);
+    await flush();
+    expect(document.querySelector('.dlg98')?.textContent ?? '').toContain('Save changes');
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('.dlg98 button')].find(b => b.textContent === 'Cancel')!;
+    cancel.click();
+    await flush();
+    expect(form().props.Caption).toBe('Late caption');
+  } finally { read.mockRestore(); }
 });

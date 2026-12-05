@@ -30,6 +30,18 @@ function windowsOf(host: HTMLElement): HTMLElement[] {
   return [...host.children].filter(c => c.classList.contains('mdi98')) as HTMLElement[];
 }
 
+function activateWindow(host: HTMLElement, el: HTMLElement): void {
+  const z = (zCounters.get(host) ?? 0) + 1;
+  zCounters.set(host, z);
+  for (const w of windowsOf(host)) {
+    const on = w === el;
+    w.classList.toggle('active', on);
+    w.querySelector(':scope > .title-bar')?.classList.toggle('inactive', !on);
+  }
+  el.style.zIndex = String(z);
+  el.dispatchEvent(new CustomEvent('mdiactivate'));
+}
+
 /**
  * A Win98 child window inside `host` (which should be position:relative/absolute).
  * Active window: blue gradient title; others grey. Dragged by the title bar, kept inside the host.
@@ -48,16 +60,7 @@ export function createMdiWindow(host: HTMLElement, o: MdiOptions): MdiWindow {
   const win: MdiWindow = {
     el, body,
     setTitle(t) { title.text.textContent = t; },
-    activate() {
-      const z = (zCounters.get(host) ?? 0) + 1;
-      zCounters.set(host, z);
-      for (const w of windowsOf(host)) {
-        const on = w === el;
-        w.classList.toggle('active', on);
-        w.querySelector(':scope > .title-bar')?.classList.toggle('inactive', !on);
-      }
-      el.style.zIndex = String(z);
-    },
+    activate() { activateWindow(host, el); },
     close() {
       if (win.onClose && win.onClose() === false) return;
       const wasActive = el.classList.contains('active');
@@ -65,10 +68,7 @@ export function createMdiWindow(host: HTMLElement, o: MdiOptions): MdiWindow {
       if (wasActive) {
         const rest = windowsOf(host).sort((a, b) => Number(a.style.zIndex || 0) - Number(b.style.zIndex || 0));
         const top = rest[rest.length - 1];
-        if (top) {
-          top.classList.add('active');
-          top.querySelector(':scope > .title-bar')?.classList.remove('inactive');
-        }
+        if (top) activateWindow(host, top);
       }
     },
   };

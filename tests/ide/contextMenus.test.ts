@@ -261,8 +261,13 @@ test('code window: Edit, IntelliSense, breakpoint and watch commands; Select All
   expect(view.state.selection.main.to - view.state.selection.main.from).toBe(3);
   rightClick(view.contentDOM);
   expect(entries()[0]).toBe('Cut');
-  entry('Cut').click();
-  await vi.waitFor(() => expect(cw.getSource()).toBe(''));
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    entry('Cut').click();
+    await vi.waitFor(() => expect(cw.getSource()).toBe(''));
+    expect(writeText).toHaveBeenCalledWith('abc');
+  } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
   view.dispatch({ changes: { from: 0, insert: 'Sub Main()\n  x = 1\nEnd Sub' }, selection: { anchor: 0 } });
   // the right-click puts the caret on the clicked line (jsdom has no layout: the clicked spot is stubbed)
   view.posAtCoords = (() => 14) as typeof view.posAtCoords;

@@ -72,7 +72,7 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   actions.options = () => { void showOptions(state, backend, doc); };
   actions.menuEditor = () => {
     const v = state.activeView;
-    if (state.mode === 'design' && v.kind === 'designer' && committed()) void showMenuEditor(state, v.formId, doc);
+    if (state.mode === 'design' && v.kind === 'designer') afterCommit(() => showMenuEditor(state, v.formId, doc));
   };
   actions.askAi = () => { void askAi(state, backend, { codeWindowFor: id => getCodeWindow(state, id) }, doc); };
   // the AI Wizard of the New Project dialog: Ask AI on the new Form1 with the wizard's own dialog (description and improvements)
@@ -91,7 +91,7 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
       afterApply: (_id, settings, plan) => (tryIt ? runAndFixAndReport(state, backend, settings, doc, { tests: plan?.tests, request }) : Promise.resolve()),
     });
   };
-  actions.runTestFix = () => { if (state.mode === 'design' && !state.busy && committed()) void runTestAndFix(state, backend, doc); };
+  actions.runTestFix = () => { if (state.mode === 'design' && !state.busy) afterCommit(() => { if (!state.busy) void runTestAndFix(state, backend, doc); }); };
   actions.aiLog = () => { void showAiLog(doc, text => backend.clipboardSetText(text)); };
   const recent = new RecentProjects(backend);
   const fc = new FileController(state, backend, doc, recent);
@@ -104,9 +104,16 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   };
   // a value typed in the Properties window but not yet entered goes into the project first (false: it was invalid). New, Open,
   // Exit and closing the window do so too, so "Save changes?" asks about it instead of the value being lost.
-  const committed = (): boolean => propsWin?.commitPendingEdit() ?? true;
+  const committed = () => propsWin?.commitPendingEdit() ?? true;
+  fc.commitPendingEdit = committed;
+  const afterCommit = (action: () => void) => {
+    const stack = state.stack, mode = state.mode;
+    const result = committed();
+    if (typeof result === 'boolean') { if (result) action(); }
+    else void result.then(ok => { if (ok && state.stack === stack && state.mode === mode) action(); });
+  };
   actions.aiWizard = async () => {
-    if (state.mode !== 'design' || state.busy || !committed()) return;
+    if (state.mode !== 'design' || state.busy || !await committed()) return;
     if (await fc.newProject('aiWizard')) runWizard();
   };
   /** The New Project dialog: a new project of a type (the AI Wizard then asks the AI), or (at start) an existing or recent one. */
@@ -122,9 +129,9 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
     if (c.kind === 'new') { if ((await fc.newProject(c.template)) && c.template === 'aiWizard') runWizard(); }
     else await fc.open(c.kind === 'recent' ? c.path : undefined);
   };
-  actions.newProject = () => { if (state.mode === 'design' && committed()) void chooseProject(false); };
-  actions.openProject = () => { if (state.mode === 'design' && committed()) void fc.open(); };
-  actions.openRecent = (path: string) => { if (state.mode === 'design' && committed()) void fc.open(path); };
+  actions.newProject = () => { if (state.mode === 'design') afterCommit(() => chooseProject(false)); };
+  actions.openProject = () => { if (state.mode === 'design') afterCommit(() => fc.open()); };
+  actions.openRecent = (path: string) => { if (state.mode === 'design') afterCommit(() => fc.open(path)); };
   // the File menu ends with the recent projects before Exit (built each time it opens, as the list changes)
   const fileItems = menus[0].items;
   Object.defineProperty(menus[0], 'items', {
@@ -135,12 +142,12 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
       return r.length ? [...fileItems.slice(0, -1), ...r, { label: '-', separator: true }, ...fileItems.slice(-1)] : fileItems;
     },
   });
-  actions.addFile = () => { if (state.mode === 'design' && committed()) void fc.addFile(); };
-  actions.saveProject = () => { if (committed()) void fc.save(); };
-  actions.saveProjectAs = () => { if (committed()) void fc.saveAs(); };
-  actions.makeApp = () => { if (state.mode === 'design' && committed()) void makeAppFlow(state, backend); };
-  actions.exit = () => { if (committed()) void fc.exit(); };
-  backend.onCloseRequested(async () => committed() && fc.confirmDiscard());
+  actions.addFile = () => { if (state.mode === 'design') afterCommit(() => fc.addFile()); };
+  actions.saveProject = () => afterCommit(() => fc.save());
+  actions.saveProjectAs = () => afterCommit(() => fc.saveAs());
+  actions.makeApp = () => { if (state.mode === 'design') afterCommit(() => makeAppFlow(state, backend)); };
+  actions.exit = () => afterCommit(() => fc.exit());
+  backend.onCloseRequested(async () => await committed() && fc.confirmDiscard());
   // Form windows: real Tauri windows in the app, a floating layer over the MDI area in the browser
   const hostFactory = (): FormHost => {
     if (backend.kind === 'tauri') return new TauriFormHost();
@@ -157,13 +164,13 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
   });
   run.rc = rc;
   actions.askAiAboutError = () => { const fix = rc.errorToFix(); if (fix) askAboutError(fix); };
-  actions.start = () => { if (committed()) void rc.start(false); };
-  actions.startFullCompile = () => { if (committed()) void rc.start(true); };
+  actions.start = () => afterCommit(() => rc.start(false));
+  actions.startFullCompile = () => afterCommit(() => rc.start(true));
   actions.break = () => rc.breakNow();
   actions.end = () => rc.end();
   actions.restart = () => { void rc.restart(); };
-  actions.stepInto = () => { if (committed()) rc.step('into'); };   // in design mode these start the program
-  actions.stepOver = () => { if (committed()) rc.step('over'); };
+  actions.stepInto = () => afterCommit(() => rc.step('into'));   // in design mode these start the program
+  actions.stepOver = () => afterCommit(() => rc.step('over'));
   actions.stepOut = () => rc.step('out');
   actions.runToCursor = () => {
     const v = state.activeView;

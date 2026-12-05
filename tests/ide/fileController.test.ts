@@ -263,3 +263,41 @@ test('save before leaving aborts the operation if newer edits are still dirty', 
   expect(ide.project.title).toBe('later');
   expect(ide.stack.isDirty).toBe(true);
 });
+
+test('Open checks for new edits after its file read', async () => {
+  let finish!: (text: string) => void;
+  backend.readTextFile.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+  const opened = fc.open('/later.vbb');
+  await flush();
+  makeDirty();
+  finish(serializeProject(newProject()));
+  await flush();
+  expect(document.querySelector('.dlg98')?.textContent).toContain('Save changes');
+  press('Cancel');
+  await opened;
+  expect(ide.project.title).toBe('x');
+});
+
+test('the latest Open owns the result even when the earlier read finishes last', async () => {
+  let finish!: (text: string) => void;
+  backend.readTextFile.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+  const first = fc.open('/first.vbb');
+  await flush();
+  await fc.open('/latest.vbb');
+  finish(serializeProject(newProject()));
+  await first;
+  expect(ide.filePath).toBe('/latest.vbb');
+});
+
+test('an Add File read belongs to its originating project', async () => {
+  backend.openFileDialog = async () => 'Again.bas';
+  let finish!: (data: Uint8Array) => void;
+  backend.readBinaryFile = () => new Promise<Uint8Array>(resolve => { finish = resolve; });
+  const adding = fc.addFile();
+  await flush();
+  ide.setProject(newProject(), null);
+  finish(new TextEncoder().encode('Attribute VB_Name = "Again"\r\n'));
+  await adding;
+  expect(ide.project.modules).toEqual([]);
+  expect(ide.stack.isDirty).toBe(false);
+});

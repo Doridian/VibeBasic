@@ -24,6 +24,9 @@ export class FileController {
   /** Called after Project > Add File added a form or module; main.ts opens its designer / code window. */
   onItemAdded: ((id: string) => void) | null = null;
 
+  /** Flush edits typed in the Properties pane while Open was waiting for the file. */
+  commitPendingEdit?: () => boolean | Promise<boolean>;
+  private openRequest = 0;
   private pendingWrite: Promise<void> | undefined;
 
   constructor(private ide: IdeState, private backend: Backend, private doc: Document = document, private recent?: RecentProjects) {}
@@ -53,17 +56,31 @@ export class FileController {
 
   /** Open Project: the file dialog, or `path` (the Recent list). A recent project that cannot be read leaves the list. */
   async open(path?: string): Promise<void> {
-    if (!(await this.confirmDiscard())) return;
+    const request = ++this.openRequest;
+    const stack = this.ide.stack;
+    const current = () => request === this.openRequest && this.ide.stack === stack && this.ide.mode === 'design';
+    let approved = stack.savePoint();
+    if (!(await this.confirmDiscard()) || !current()) return;
     path ??= (await this.backend.openProjectDialog()) ?? undefined;
-    if (!path) return;
+    if (!path || !current()) return;
     let project, warnings: string[] = [];
     try {
       if (isVbp(path)) ({ project, warnings } = await importVbp(path, p => this.backend.readBinaryFile(p)));
       else project = parseProject(await this.backend.readTextFile(path));
     } catch (e) {
+      if (!current()) return;
       this.recent?.remove(path);
       await this.error(errText(e));
       return;
+    }
+    if (!current()) return;
+    if (this.commitPendingEdit && (!(await this.commitPendingEdit()) || !current())) return;
+    // A discard decision covers the revision that was shown before the picker/read.
+    while (stack.isDirty) {
+      const now = stack.savePoint();
+      if (now.state === approved.state && now.edits === approved.edits) break;
+      approved = now;
+      if (!(await this.confirmDiscard()) || !current()) return;
     }
     this.recent?.add(path);
     // an imported VB6 project opens as a new, unsaved .vbb (Save asks for its name)
@@ -76,20 +93,23 @@ export class FileController {
   /** Project > Add File: a VB6 .frm (with its .frx), .bas or .cls into the current project, as one undoable step. */
   async addFile(): Promise<void> {
     if (this.ide.mode !== 'design') return;
-    const path = await this.backend.openFileDialog([VB6_FILES]);
-    if (!path) return;
     const p = this.ide.project;
-    const taken = [p.name, ...p.forms.map(f => f.name), ...p.modules.map(m => m.name)];
+    const stack = this.ide.stack;
+    const current = () => this.ide.stack === stack && this.ide.mode === 'design';
+    const path = await this.backend.openFileDialog([VB6_FILES]);
+    if (!path || !current()) return;
+    const names = () => [p.name, ...p.forms.map(f => f.name), ...p.modules.map(m => m.name)];
     let r;
     try {
       // an invalid name is changed (the import report says so); a name the project has already is refused below
-      r = await importVb6File(path, f => this.backend.readBinaryFile(f), taken);
+      r = await importVb6File(path, f => this.backend.readBinaryFile(f), names());
     } catch (e) {
-      await this.error(errText(e));
+      if (current()) await this.error(errText(e));
       return;
     }
+    if (!current()) return;
     const item = r.forms[0] ?? r.modules[0];
-    if (taken.some(n => n.toLowerCase() === item.name.toLowerCase())) {   // VB6 adds nothing (only Open Project renames)
+    if (names().some(n => n.toLowerCase() === item.name.toLowerCase())) {   // VB6 adds nothing (only Open Project renames)
       await messageBox98(this.doc, { prompt: 'Name conflicts with existing module, project, or object library', title: 'VibeBasic', buttons: VB_EXCLAMATION });
       return;
     }

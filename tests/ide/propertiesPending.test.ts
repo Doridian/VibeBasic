@@ -104,3 +104,28 @@ test('multi-line Text with MultiLine = False is not flattened by clicking its ro
   expect(form().controls.find(c => c.id === t.id)!.props.Text).toBe('a\nb');
   expect(ide.stack.undoLabel).toBe(undoBefore);
 });
+
+test('a conflicting name of a different control type stops the command', async () => {
+  const other = newControl(form(), 'TextBox', { left: 2000, top: 0 }, null);
+  ide.stack.execute(addControlsCmd(form().id, [other]));
+  type('(Name)', other.name);
+  expect(await win.commitPendingEdit()).toBe(false);
+  expect(form().controls[0].name).toBe('Command1');
+});
+
+test.each([[6, true], [7, false]] as const)('a gated action waits for the array decision %i', async (answer, allowed) => {
+  const other = newControl(form(), 'CommandButton', { left: 2000, top: 0 }, null);
+  ide.stack.execute(addControlsCmd(form().id, [other]));
+  let decide!: (r: number) => void;
+  vi.mocked(messageBox98).mockImplementationOnce(() => new Promise(resolve => { decide = resolve; }));
+  const input = type('(Name)', other.name);
+  input.dispatchEvent(new FocusEvent('blur'));  // focus may leave the editor before the action runs
+  let result: boolean | undefined;
+  const gate = Promise.resolve(win.commitPendingEdit()).then(ok => { result = ok; });
+  await Promise.resolve();
+  expect(result).toBeUndefined();
+  decide(answer);
+  await gate;
+  expect(result).toBe(allowed);
+  expect(form().controls[0].index).toBe(allowed ? 1 : null);
+});
