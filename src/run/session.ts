@@ -26,6 +26,7 @@ import { PrinterObject, type PrinterHost } from './objects/printerObject';
 import type { PrintJob } from './printing';
 import type { FormSnapshot } from './protocol';
 import { cursorCss } from '../controls/cursor';
+import { SilentOut, WebAudioOut, type AudioOut } from '../audio/output';
 
 export interface SessionCallbacks {
   debugPrint(text: string, newline: boolean): void;
@@ -38,6 +39,8 @@ export interface SessionCallbacks {
   appPath: string;
   /** App.EXEName; defaults to the project name (the IDE). Made apps pass the bundle name. */
   appName?: string;
+  /** No sound: Beep and SoundFX play nothing (SoundFX still keeps time). Run, Test and Fix with AI runs the program like this. */
+  silent?: boolean;
 }
 
 /** Patches are sent at the latest 16 ms after they were queued. */
@@ -112,6 +115,7 @@ export class RunSession implements Host, FormSession {
   private readonly title: string;
   private modalStack: FormInstance[] = [];
   private audio?: AudioContext;
+  private sfxOut?: AudioOut;
   private timers = new Map<ControlObject, ReturnType<typeof setInterval>>();
   private timerBusy = new Set<ControlObject>();
   private lastYield = -Infinity;   // performance.now() of the last real DoEvents yield
@@ -533,17 +537,36 @@ export class RunSession implements Host, FormSession {
   beep(): void {
     if (this.ended) return;
     try {
-      const Ctx = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
-      if (!Ctx) return;
-      this.audio ??= new Ctx();
-      const osc = this.audio.createOscillator();
-      const gain = this.audio.createGain();
+      const audio = this.audioContext();
+      if (!audio) return;
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
       osc.frequency.value = 800;
       gain.gain.value = 0.1;
-      osc.connect(gain).connect(this.audio.destination);
+      osc.connect(gain).connect(audio.destination);
       osc.start();
-      osc.stop(this.audio.currentTime + 0.15);
+      osc.stop(audio.currentTime + 0.15);
     } catch { /* no sound */ }
+  }
+
+  /** The session's AudioContext (Beep and SoundFX share it), made on first use; null when there is no audio. */
+  private audioContext(): AudioContext | null {
+    if (this.audio) return this.audio;
+    if (this.cb.silent) return null;
+    try {
+      const Ctx = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
+      if (Ctx) this.audio = new Ctx();
+    } catch { /* no sound */ }
+    return this.audio ?? null;
+  }
+
+  /** Where SoundFX plays: Web Audio, or a silent output that keeps time when there is no audio. Closed at the end of the run. */
+  audioOut(): AudioOut {
+    if (!this.sfxOut) {
+      const ctx = this.ended ? null : this.audioContext();
+      this.sfxOut = ctx ? new WebAudioOut(ctx) : new SilentOut();
+    }
+    return this.sfxOut;
   }
 
   /** A file of the program, found as Open finds it (relative paths are from CurDir, which starts as App.Path; `\` separators and
@@ -643,6 +666,8 @@ export class RunSession implements Host, FormSession {
     this.netSession?.shutdown();   // every socket closed, every Inet request aborted
     this.dbSession?.shutdown();    // every database connection closed
     this.commSession?.shutdown();  // every serial port closed
+    this.sfxOut?.close();
+    this.sfxOut = undefined;
     if (this.audio) { this.audio.close().catch(() => { /* already closed */ }); this.audio = undefined; }
     const ask = this.askAiFor;
     this.askAiFor = null;

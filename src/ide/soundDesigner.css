@@ -1,0 +1,26 @@
+/* The sound designer (soundDesigner.ts): Property Pages of a SoundFX's Sounds. */
+.sd98 { display: flex; gap: 8px; }
+.sd98-left { display: flex; flex-direction: column; gap: 4px; }
+.sd98-list { width: 130px; height: 300px; overflow: auto; background: #fff; box-shadow: inset 1px 1px #808080, inset -1px -1px #fff, inset 2px 2px #0a0a0a; outline: none; }
+.sd98-list:focus .sd98-item.sel { outline: 1px dotted #fff; outline-offset: -1px; }
+.sd98-item { padding: 1px 3px; white-space: pre; cursor: default; }
+.sd98-item.sel { background: #000080; color: #fff; }
+.sd98-name { width: 80px; }
+.sd98-right { display: flex; flex-direction: column; gap: 4px; width: 330px; }
+.sd98-row { display: flex; align-items: center; gap: 6px; }
+.sd98-recipe { flex: 1; font-family: 'Courier New', monospace; }
+.sd98-message { min-height: 14px; color: #000080; }
+.sd98-message.sd98-error { color: #c00000; }
+.sd98-sliders { display: grid; grid-template-columns: 1fr; gap: 0; }
+.sd98-slider { display: grid; grid-template-columns: 56px 1fr 44px; align-items: center; gap: 4px; height: 22px; }
+.sd98-slider input { width: 100%; margin: 0; }
+.sd98-value { text-align: right; font-variant-numeric: tabular-nums; }
+.sd98-wave { width: 300px; height: 60px; align-self: center; background: #000; box-shadow: inset 1px 1px #808080, inset -1px -1px #fff; }
+.sd98-btns { display: flex; gap: 4px; }
+.sd98-ai { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 4px 6px 6px; }
+.sd98-describe { flex: 1; }
+.sd98-ai-status { min-height: 14px; }
+.sd98-ideas { display: flex; flex-direction: column; gap: 2px; max-height: 84px; overflow: auto; }
+.sd98-idea { display: grid; grid-template-columns: 60px 1fr auto auto; align-items: center; gap: 4px; }
+.sd98-idea code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Courier New', monospace; }
+.sd98-idea-name { overflow: hidden; text-overflow: ellipsis; }

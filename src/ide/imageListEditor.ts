@@ -15,6 +15,7 @@ import { h } from '../ui98/dom';
 import { bytesToBase64, mimeFromPath } from './propertyEditors';
 import './pickers.css';
 import { dataSourceEditor } from './dataSourceEditor';
+import { soundsEditor } from './soundDesigner';
 
 const NONE = '(None)';
 const IMAGE_REF_PROPS = new Set(['ImageList', 'Icons', 'SmallIcons']);
@@ -42,6 +43,8 @@ export interface CustomEditor { focus: HTMLElement | null; open(): void; close()
 export function customPropEditor(env: CustomEditorEnv): CustomEditor | null {
   const data = dataSourceEditor(env);
   if (data) return data;
+  const sounds = soundsEditor(env);
+  if (sounds) return sounds;
   if (env.type === 'ImageList' && env.def.name === 'ListImages') {
     const open = () => { void editListImages(env); };
     const btn = h('button', { type: 'button', class: 'pw98-btn pw98-wide', title: '(Custom)...' }, '(Custom)...');

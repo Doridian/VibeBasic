@@ -35,6 +35,7 @@ export const COMPONENTS: readonly ComponentDef[] = [
   { file: 'THREED32.OCX', name: 'Sheridan 3D Controls' },
   { file: 'AGENTCTL.DLL', name: 'Microsoft Agent Control 2.0', dir: 'C:\\WINDOWS\\MSAGENT' },
   { file: 'VBGAME.OCX', name: 'VibeBasic Game View 1.0 (2D sprites)' },
+  { file: 'VBSOUND.OCX', name: 'VibeBasic Sound Effects 1.0 (sound generator)' },
 ];
 
 /** The components whose controls existed before Project > Components: a project saved without `components` gets them all,

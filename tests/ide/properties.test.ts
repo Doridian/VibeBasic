@@ -256,6 +256,14 @@ async function setThroughEditor(d: PropDef, cur: PropValue, where: string): Prom
     dlgBtn('OK').click(); await flush();
     return [expect.stringMatching(/\|asset-/)];
   }
+  if (d.name === 'Sounds') {   // soundDesigner.ts: the SoundFX's sound designer
+    expect(btn().textContent, where).toBe('(Custom)...');
+    btn().click();
+    const dlgBtn = (label: string) => [...document.querySelectorAll<HTMLElement>('.dlg98 button')].find(b => b.textContent === label)!;
+    dlgBtn('Add').click();
+    dlgBtn('OK').click(); await flush();
+    return ['sound|coin'];
+  }
   switch (d.kind) {
     case 'string': case 'text': case 'int': case 'color': {
       if (d.kind === 'text' && !rowEl(d.name).querySelector('.pw98-editor') && btn()) {

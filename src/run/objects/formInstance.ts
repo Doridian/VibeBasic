@@ -1,6 +1,7 @@
 // A form of the running program (its default instance): properties, controls as members, and the VB6
 // life cycle — Initialize → Load → (shown) → Resize → Activate; QueryUnload → Unload; Show [vbModal] / Hide.
 
+import type { AudioOut } from '../../audio/output';
 import { NotLoaded, type GraphicsCall, type VBObject } from '../../lang/host';
 import { VBRuntimeError } from '../../lang/errors';
 import type { Program } from '../../lang/interp/program';
@@ -69,6 +70,8 @@ export interface FormSession {
   /** RichTextBox.LoadFile / SaveFile: a whole file through the file system. */
   loadBytes(path: string): Promise<Uint8Array>;
   saveBytes(path: string, bytes: Uint8Array): Promise<void>;
+  /** SoundFX: where sounds play (silent when there is no audio). */
+  audioOut(): AudioOut;
   /** The full path of a file of the program. */
   resolvePath(path: string): string;
   /** Data control, Adodc: the run's databases (made on first use; throws when the host has none). */
@@ -180,6 +183,7 @@ export class FormInstance implements VBObject {
       net: () => this.s.net(),
       loadBytes: p => this.s.loadBytes(p),
       saveBytes: (p, b) => this.s.saveBytes(p, b),
+      audio: () => this.s.audioOut(),
       // MMControl / MediaPlayer: a window of its own reads the file itself (FormHost.openMedia); the inline host shares this document
       openMedia: async (p, mime) => {
         const host = this.s.formHost;

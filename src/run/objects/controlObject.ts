@@ -1,6 +1,9 @@
 // Run-time control objects: a ControlObject mirrors one control's properties and queues every change
 // as a patch to the form window; a ControlArrayObject is the `Command1(i)` collection.
 
+import { SoundControl } from './soundControl';
+import { SilentOut } from '../../audio/output';
+import type { AudioOut } from '../../audio/output';
 import type { GraphicsCall, OutSlot, VBObject } from '../../lang/host';
 import { VBRuntimeError } from '../../lang/errors';
 import { Empty, Nothing, Null, NullT, coerce, isDate, isObject, toBool, toStr, type VBDate, type VBRef, type VBValue } from '../../lang/values';
@@ -80,6 +83,8 @@ export interface RunContext {
   /** RichTextBox.LoadFile / SaveFile: a whole file (a path as Open takes it) through the file system; rejects with the VB error. */
   loadBytes?(path: string): Promise<Uint8Array>;
   saveBytes?(path: string, bytes: Uint8Array): Promise<void>;
+  /** SoundFX: where sounds play (silent when there is no audio). */
+  audio?(): AudioOut;
   /** Raises an event of the control from outside code (a socket's DataArrival ...); resolves when the handler has finished. */
   raise?(ctrl: ControlObject, event: string, args: VBRef[]): Promise<void>;
   /** MMControl, MediaPlayer: opens a file of the program (relative to App.Path) for the window to play; error 53 when it is missing. */
@@ -111,6 +116,10 @@ export interface RunContext {
   /** An MDI form: its client area (px) is the workspace, what the docked controls leave of it. */
   workArea?(): { w: number; h: number } | null;
 }
+
+/** SoundFX without a session audio output (a context made by a test): one silent output, shared. */
+let silentOut: SilentOut | undefined;
+const silent = (): SilentOut => (silentOut ??= new SilentOut());
 
 /** Drawing methods that return a value (`x = Picture1.Point(1, 2)`). */
 const GFX_FUNCTIONS = new Set(['point', 'textwidth', 'textheight', 'scalex', 'scaley']);
@@ -282,6 +291,13 @@ export class ControlObject implements VBObject, DataConsumer {
         resolveAsset: r => this.ctx.resolveAsset(r),
         imageSize: async url => { await images.load(url); const d = images.get(url); return d ? [d.w, d.h] : null; },
         sizePx: () => ({ w: Math.max(1, twipsToPx(Number(this.props.Width) || 0)), h: Math.max(1, twipsToPx(Number(this.props.Height) || 0)) }),
+      });
+    }
+    else if (def.type === 'SoundFX') {
+      this.rich = new SoundControl({
+        ...this.richHost(),
+        audio: () => this.ctx.audio?.() ?? silent(),
+        saveBytes: (path, bytes) => (this.ctx.saveBytes ? this.ctx.saveBytes(path, bytes) : Promise.reject(new VBRuntimeError(75))),
       });
     }
     else if (def.type === 'MSComm') {
@@ -929,7 +945,7 @@ export class ControlObject implements VBObject, DataConsumer {
       if (v !== undefined) { if (args.length) throw new VBRuntimeError(450); return v; }
     }
     // a method used as a function: `s = Inet1.OpenURL(url)` (the interpreter waits for a Promise)
-    if ((this.ext || this.rich instanceof GameControl) && !getPropDef(this.def.type, name) && CONTROL_TYPES[this.def.type].methods.some(m => m.name.toLowerCase() === l)) return this.callMethod(name, args) as VBValue;
+    if ((this.ext || this.rich instanceof GameControl || this.rich instanceof SoundControl) && !getPropDef(this.def.type, name) && CONTROL_TYPES[this.def.type].methods.some(m => m.name.toLowerCase() === l)) return this.callMethod(name, args) as VBValue;
     if (this.def.type === 'RichTextBox' && RTF_FUNCTIONS.has(l)) return this.callMethod(name, args) as VBValue;
     const pd = this.propDef(name);
     if (this.rich?.get) { const v = this.rich.get(pd.name, args); if (v !== undefined) return v; }
@@ -1572,7 +1588,7 @@ export class ControlObject implements VBObject, DataConsumer {
 
   private send(props: Record<string, PropValue>): void {
     if (this.def.type === 'Timer' || this.def.type === 'CommonDialog' || this.def.type === 'Inet' || this.def.type === 'Winsock'
-      || this.def.type === 'MSComm' || this.def.type === 'SysInfo') return;   // no view
+      || this.def.type === 'MSComm' || this.def.type === 'SysInfo' || this.def.type === 'SoundFX') return;   // no view
     if (this.def.type === 'RichTextBox') {
       // a RichTextBox applies each change at the selection as it is then (SelStart = 3: SelBold = True: SelStart = 9 must not merge
       // into one patch): the text and selection changes queue as an ordered list (RtfOps) that the window replays, so a loop that

@@ -1,4 +1,5 @@
 import type { Backend } from '../backend/backend';
+import { SOUND_INSTRUCTION } from './soundNotes';
 import type { FormDef } from '../model/types';
 import { check } from '../ide/projectDialogs';
 import { h } from '../ui98/dom';
@@ -14,6 +15,8 @@ export type RequestScope = 'selection' | 'procedure' | 'file' | 'form';
 export interface AskRequest {
   prompt: string; scope: RequestScope; formPicture: string | null; references: ReferenceImage[];
   minimal: boolean; preserveLayout: boolean; explain: boolean;
+  /** Add sound effects with a SoundFX (the notes go with the request). */
+  sound?: boolean;
   /** Thinking level and output budget for this request only; undefined: as the Effort says, else as in Tools > Options > AI. */
   thinking?: Thinking; maxTokens?: number;
   /** How hard the AI works on this request (effortLevels.ts). */
@@ -66,6 +69,11 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   preserve.input.disabled = !o.form;
   if (!o.form) preserve.el.title = 'Layout instructions apply when the code belongs to a form.';
   const explain = check('Explain the changes', false);
+  // in a code window the answer is code only, so it needs a SoundFX on the form already
+  const hasSfx = !!o.form?.controls.some(c => c.type === 'SoundFX');
+  const sound = check('Add sound effects (SoundFX)', false);
+  sound.input.disabled = o.codeMode && !hasSfx;
+  if (sound.input.disabled) sound.el.title = 'Ask AI on the form to add a SoundFX first; code can only play sounds of one that exists.';
   const effort = h('select', { class: 'ai-effort', 'aria-label': 'Effort' }, ...EFFORT_LEVELS.map(e => h('option', { value: e }, EFFORT_LABELS[e])));
   effort.value = lastPower.effort;
   const effortNote = h('div', { class: 'ai-context-note ai-effort-note' });
@@ -134,7 +142,7 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
       ...(!o.form ? [h('div', { class: 'ai-context-note' }, 'No form belongs to this code file. You can still attach reference images.')] : []),
       h('div', { class: 'ai-attachments' }, thumbnail, referencesEl), add,
       h('div', { class: 'ai-context-note' }, 'Reference images: PNG, JPEG or WebP · up to 2 files · 5 MiB each. Click an image to enlarge.'), status),
-    h('fieldset', {}, h('legend', {}, 'Instructions'), minimal.el, preserve.el, explain.el),
+    h('fieldset', {}, h('legend', {}, 'Instructions'), minimal.el, preserve.el, explain.el, sound.el),
     h('fieldset', { class: 'ai-power' }, h('legend', {}, 'AI power'),
       h('label', { class: 'ai-power-row' }, 'Effort:', effort), effortNote,
       h('label', { class: 'ai-power-row' }, 'Thinking:', thinking), h('label', { class: 'ai-power-row' }, 'Output budget:', budget), limitNote, powerNote),
@@ -228,6 +236,7 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   lastPower.thinking = thinking.value as Thinking | ''; lastPower.maxTokens = budget.value; lastPower.effort = effort.value as EffortLevel;
   return { prompt: box.value.trim(), scope: scope.value as RequestScope, formPicture: include.input.checked ? picture : null,
     references, minimal: minimal.input.checked, preserveLayout: preserve.input.checked, explain: explain.input.checked,
+    ...(sound.input.checked ? { sound: true } : {}),
     effort: effort.value as EffortLevel,
     ...(thinking.value ? { thinking: thinking.value as Thinking } : {}),
     ...(budget.value === 'max' && context ? { maxTokens: context } : budget.value && budget.value !== 'max' ? { maxTokens: Number(budget.value) } : {}) };
@@ -241,6 +250,7 @@ export function requestInstructions(request: AskRequest, procName?: string): str
     request.minimal ? 'Make the smallest necessary change; preserve unrelated code and behavior.' : '',
     request.preserveLayout ? 'Preserve the existing layout, control positions and sizes unless the request explicitly requires changing them.' : '',
     request.scope === 'form' ? 'Set fixed appearance (fonts, colors and captions) in design-time ops, not only in Form_Load, so the designer matches the running program.' : '',
+    request.sound ? SOUND_INSTRUCTION : '',
     request.explain ? 'Explain the changes in at most three sentences. In form mode put this in an optional "explanation" string field next to "ops" and "code". In code mode put it outside the code block; this request permits up to three sentences instead of the usual one.' : '',
   ].filter(Boolean);
 }

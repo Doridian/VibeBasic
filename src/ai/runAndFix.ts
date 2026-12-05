@@ -127,7 +127,7 @@ function openTry(project: Project, base: Backend, doc: Document): TryRun {
   const items = [...p.forms, ...p.modules];
   const host = new TryHost(box, sandbox.backend);
   const session: RunSession = new RunSession(p, host, {
-    debugPrint: () => {}, onEnded: () => { ended = true; }, appPath: appPath(),
+    debugPrint: () => {}, onEnded: () => { ended = true; }, appPath: appPath(), silent: true,
     readFile: async () => { throw new Error('ENOENT'); },
     onBreak: async info => {
       const e = info.error;

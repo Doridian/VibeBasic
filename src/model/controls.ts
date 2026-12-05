@@ -1191,6 +1191,25 @@ export const CONTROL_TYPES: Record<ControlType, ControlTypeDef> = {
     ],
   }),
 
+  // VBSOUND.OCX: VibeBasic's own sound generator (no VB6 counterpart; see src/audio/ and run/objects/soundControl.ts). Invisible at
+  // run time. Sounds are recipes ("coin", "laser:pitch=1.4", see audio/recipe.ts) made by a synthesizer, so no sound files are
+  // needed; Sounds holds the named ones, one "name|recipe" per line. Volume is 0 to 100.
+  SoundFX: def({
+    type: 'SoundFX', component: 'VBSOUND.OCX', namePrefix: 'Sfx', defaultWidth: 480, defaultHeight: 480, invisibleAtRuntime: true, toolboxTooltip: 'SoundFX',
+    defaultEvent: 'Done', defaultMember: null,
+    props: [
+      int('Left', 0), int('Top', 0), str('Tag'),
+      p('Sounds', 'list', [], { runtime: 'ro' }),
+      int('Volume', 100, { min: 0, max: 100 }), bool('Mute', false), int('MaxVoices', 8, { min: 1, max: 32 }),
+    ],
+    events: [ev('Done', 'ByVal Name As String')],
+    methods: [
+      { name: 'Play', params: 'Sound As String, [Volume], [Pan]' }, { name: 'PlayLoop', params: 'Sound As String, [Volume]' },
+      { name: 'Stop', params: '[Sound]' }, { name: 'IsPlaying', params: '[Sound]' },
+      { name: 'Define', params: 'Name As String, Recipe As String' }, { name: 'SaveWav', params: 'Sound As String, Path As String' },
+    ],
+  }),
+
   // A menu of the form's menu bar (made in Tools > Menu Editor, not in the Toolbox): a top-level menu (parentId null) or an
   // item / submenu of the menu its parentId names (see menus.ts). No position or size. Caption "-" is a separator line.
   // Shortcut (the position in SHORTCUT_LABELS) and NegotiatePosition exist at design time only; WindowList is read-only at run time.
@@ -1216,7 +1235,7 @@ export const TOOLBOX_ORDER: (ControlType | 'Pointer')[] = [
   'ComboBox', 'ListBox', 'HScrollBar', 'VScrollBar', 'Timer', 'DriveListBox', 'DirListBox', 'FileListBox', 'Shape', 'Line', 'Image', 'Data', 'ProgressBar', 'Slider', 'UpDown', 'StatusBar', 'TabStrip', 'Toolbar',
   'TreeView', 'ListView', 'ImageList', 'ImageCombo', 'CoolBar', 'MSFlexGrid', 'CommonDialog', 'RichTextBox', 'SSTab', 'DTPicker', 'MonthView', 'FlatScrollBar', 'Animation', 'MaskedEdit', 'Calendar',
   'WebBrowser', 'Inet', 'Winsock', 'MSComm', 'SysInfo', 'MSChart', 'MMControl', 'MediaPlayer', 'Agent', 'Adodc', 'DataGrid', 'DataList', 'DataCombo',
-  'SSPanel', 'SSCommand', 'SSCheck', 'SSOption', 'SSFrame', 'SSRibbon', 'GameView',
+  'SSPanel', 'SSCommand', 'SSCheck', 'SSOption', 'SSFrame', 'SSRibbon', 'GameView', 'SoundFX',
 ];
 
 // ---------------------------------------------------------------------------------------------------------------

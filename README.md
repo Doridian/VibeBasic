@@ -25,7 +25,7 @@ Like the project? All support helps. Thank you in advance!
 - **Run and debug:** F5 runs the program in real windows, with breakpoints, stepping, the Immediate, Locals, Watch and Call Stack windows, and Edit and Continue.
 - **Open VB6 projects:** reads `.vbp` projects with their `.frm`, `.frx`, `.bas` and `.cls` files.
 - **Make app:** builds a standalone program: an `.app` on macOS, a single `.exe` on Windows, an executable on Linux.
-- **Controls:** 60 control types. Turn on more under **Project > Components (Ctrl+T)**:
+- **Controls:** 61 control types. Turn on more under **Project > Components (Ctrl+T)**:
   - Common Controls: TreeView, ListView, Toolbar, StatusBar, ImageList, CoolBar, DTPicker, Calendar and more.
   - Media and data: MSFlexGrid, MSChart, RichTextBox, MaskedEdit and MediaPlayer.
   - Networking: WebBrowser, Inet and Winsock.
@@ -33,10 +33,12 @@ Like the project? All support helps. Thank you in advance!
   - Databases: Data, ADO Data, DataGrid, DataList and DataCombo, on SQLite files.
   - Sheridan 3D controls and Microsoft Agent, with characters of its own.
   - **GameView**, VibeBasic's own control for 2D games: sprites that move, collide and animate, keyboard and mouse, and a camera. Sprites can be shapes, text or emoji, so no picture files are needed.
+  - **SoundFX**, VibeBasic's own sound effects: `Sfx1.Play "coin"` plays a sound made on the spot from a short recipe such as `laser:slide=-24`, so no sound files are needed. 19 presets (coin, jump, laser, explosion, powerup and more), and a sound designer with sliders, a waveform and Export WAV.
 - **AI assistant:** works with any OpenAI-compatible server: local ones such as Ollama, LM Studio or vLLM, or cloud services such as DeepSeek, OpenRouter or OpenAI:
   - **AI Wizard** builds a whole program from your description.
   - **Ask AI** (Ctrl+I) writes code or lays out controls, and suggests a fix when the program stops on an error.
   - **Run, Test and Fix with AI** tries your program and fixes run-time errors.
+  - **Sound effects:** tick it in the Wizard or Ask AI and the AI adds a SoundFX with sounds for your program. In the sound designer, **Describe with AI** turns "a heavy metal door slamming" into sounds to listen to.
   - **Effort** sets how hard the AI works: from Quick to Maximum, where it plans, tests and reviews its own answer.
   - With a vision model the AI sees your form. Every change is shown as a preview first and can be undone in one step.
 
@@ -51,6 +53,10 @@ The **AI Wizard** turns a description into a new program; the request it will se
 <img src="docs/images/gameview.png" width="684" alt="A small game made with GameView: a rocket dodging falling rocks, with stars, a score and a game window in the Windows 98 look">
 
 **GameView** runs 2D games in your program. This one is about 40 lines of VB code.
+
+<img src="docs/images/sound-designer.png" width="522" alt="The sound designer: a list of named sounds, a preset and wave, the recipe, sliders for pitch, length and more, a waveform, and Describe with AI">
+
+The **sound designer** opens from the Sounds property of a SoundFX. Every sound is a one-line recipe that the AI can write too.
 
 ## Download
 

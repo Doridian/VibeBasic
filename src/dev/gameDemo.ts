@@ -1,5 +1,6 @@
 // Dev page: a small game written for GameView, run by the real run session in this page (InlineFormHost: the form is drawn here, not in
 // a window of its own). Open http://localhost:1420/dev/game.html while `npm run dev` is running. Arrow keys move, a click drops a star.
+// Sfx1, a SoundFX, plays the sounds: a blip for each rock dodged, a coin for a star, an explosion at the end.
 import { VBRuntimeError } from '../lang/errors';
 import { newControl, newForm, newProject } from '../model/controls';
 import { InlineFormHost } from '../run/inlineFormHost';
@@ -33,7 +34,7 @@ Private Sub Game1_Tick(ByVal DeltaTime As Single)
             s.VY = 120 + Game1.Time * 6: s.Spin = Rnd * 200 - 100
         End If
         For Each s In Game1.Sprites("rock")
-            If s.Top > 470 Then s.Remove: Score = Score + 1
+            If s.Top > 470 Then s.Remove: Score = Score + 1: Sfx1.Play "dodge", 40
         Next
     End If
     Game1.DrawText 10, 8, "Score: " & Score, "white", 20
@@ -42,7 +43,10 @@ Private Sub Game1_Tick(ByVal DeltaTime As Single)
 End Sub
 
 Private Sub Game1_Collision(ByVal A As Object, ByVal B As Object)
-    If A = "player" And B = "rock" Then Over = True: Player.Text = "💥": Player.Angle = 0
+    If A = "player" And B = "rock" And Not Over Then
+        Over = True: Player.Text = "💥": Player.Angle = 0
+        Sfx1.Play "boom"
+    End If
 End Sub
 
 Private Sub Game1_MouseDown(Button As Integer, Shift As Integer, X As Single, Y As Single)
@@ -50,6 +54,7 @@ Private Sub Game1_MouseDown(Button As Integer, Shift As Integer, X As Single, Y 
     Set st = Game1.AddSprite("star", "⭐", X, Y)
     st.Spin = 360: st.VY = -40
     st.Layer = 5
+    Sfx1.Play "star", , (X - 320) / 320   ' panned to where the star is
 End Sub
 
 `;
@@ -61,6 +66,10 @@ p.startupForm = 'Form1';
 const c = newControl(p.forms[0], 'GameView', { left: 0, top: 0, width: 9660, height: 7200 }, null);
 c.name = 'Game1';
 p.forms[0].controls.push(c);
+const sfx = newControl(p.forms[0], 'SoundFX', { left: 0, top: 0 }, null);
+sfx.name = 'Sfx1';
+sfx.props.Sounds = ['dodge|blip:pitch=0.8,length=0.05', 'star|coin', 'boom|explosion:length=1.2'];
+p.forms[0].controls.push(sfx);
 const root = document.getElementById('game')!;
 root.style.padding = '12px';
 const session = new RunSession(p, new InlineFormHost(root), {

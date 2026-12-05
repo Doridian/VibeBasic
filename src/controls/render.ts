@@ -27,6 +27,7 @@ import { coolBar } from './coolbar';
 import { calendar } from './mscal';
 import { agentControl } from './agent';
 import { gameView } from './gameView';
+import { soundFxIcon } from './soundFx';
 import { dtPicker, maskedEdit, monthView } from './calendar';
 import { inetIcon, webBrowser, winsockIcon } from './webBrowser';
 import { msCommIcon, sysInfoIcon } from './systemIcons';
@@ -1584,6 +1585,7 @@ const RENDERERS: Record<ConcreteType, (c: Ctx) => Renderer> = {
   FlatScrollBar: flatScrollBar,
   Calendar: calendar,
   GameView: gameView,
+  SoundFX: soundFxIcon,
   Menu: c => ({ build() { c.el.style.display = 'none'; }, patch() { c.el.style.display = 'none'; } }),   // a menu lives in the menu bar
 };
 

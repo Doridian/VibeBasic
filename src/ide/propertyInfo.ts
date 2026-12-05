@@ -445,6 +445,8 @@ const DESCRIPTIONS: Record<string, string> = {
   ScreenWidth: 'Returns/sets the width of the game in its own pixels (0: the size of the control).',
   ScreenHeight: 'Returns/sets the height of the game in its own pixels (0: the size of the control).',
   PixelArt: 'Returns/sets whether pictures are scaled with sharp pixels.',
+  Sounds: 'The named sounds, one "name|recipe" per line, such as coin|coin or boom|explosion:length=1.',
+  MaxVoices: 'Returns/sets how many sounds can play at the same time; the oldest stops first.',
   WorldWidth: 'Returns/sets how far right the camera may go (0: no limit).',
   WorldHeight: 'Returns/sets how far down the camera may go (0: no limit).',
   CameraX: 'Returns/sets the world position at the left edge of the view.',

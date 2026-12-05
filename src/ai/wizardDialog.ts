@@ -1,6 +1,7 @@
 // The AI Wizard (New Project dialog): the program described in your own words (or started from an example), its look, what to
 // add (check boxes) and how much (sliders). Each choice adds a clear instruction to the request, which the dialog shows as it is
 // built. The request then goes the usual Ask AI way, in form mode, to the new project's Form1.
+import { SOUND_INSTRUCTION, soundsLikeGame } from './soundNotes';
 import { messageBox98, showDialog98 } from '../ui98/dialogs';
 import { h } from '../ui98/dom';
 import { check } from '../ide/projectDialogs';
@@ -29,6 +30,7 @@ export const WIZARD_OPTIONS: readonly WizardOption[] = [
     instruction: 'Let the form be resized and move or stretch the controls in Form_Resize.' },
   { id: 'confirm', label: 'Ask before closing', on: false,
     instruction: 'Ask before closing when there is unsaved work (Form_QueryUnload).' },
+  { id: 'sound', label: 'Sound effects', on: false, instruction: SOUND_INSTRUCTION },
 ];
 
 export const EXAMPLES: readonly { label: string; text: string }[] = [
@@ -37,6 +39,7 @@ export const EXAMPLES: readonly { label: string; text: string }[] = [
   { label: 'To-do list', text: 'A to-do list: type a task and add it, tick tasks off as done, remove the done ones, and keep the list in a file between runs.' },
   { label: 'Guess the number', text: 'Guess the number: the program picks a number from 1 to 100, the player guesses and gets "too high" or "too low", and it counts the guesses.' },
   { label: 'Address book', text: 'An address book: name, phone, e-mail and address, with buttons to add, change, delete and move between the people, kept in a SQLite database.' },
+  { label: 'Space shooter with sound', text: 'A space shooter: the ship moves left and right with the arrow keys and shoots with Space, enemies come down from the top and speed up, a hit gives points, three lives, and sound effects for shooting, hits, losing a life and game over.' },
   { label: 'Unit converter', text: 'A unit converter for length, weight and temperature: pick the kind, the from and to units, type a value and see the result at once.' },
 ];
 
@@ -131,7 +134,7 @@ export async function wizardDialog(doc: Document, o: { copy?: (text: string) => 
   const example = h('select', {}, h('option', { value: '' }, '(none)'), ...EXAMPLES.map((e, i) => h('option', { value: String(i) }, e.label)));
   const box = h('textarea', { class: 'ai-prompt aiw-desc', rows: '4', 'data-autofocus': '', placeholder: EXAMPLES[0].text });
   box.value = c.description;
-  example.addEventListener('change', () => { const e = example.value === '' ? undefined : EXAMPLES[Number(example.value)]; if (e) { box.value = e.text; update(); box.focus(); } });
+  example.addEventListener('change', () => { const e = example.value === '' ? undefined : EXAMPLES[Number(example.value)]; if (e) { box.value = e.text; box.dispatchEvent(new Event('input', { bubbles: true })); update(); box.focus(); } });   // input: a game example ticks Sound effects
   // Enter inserts a line break (the dialog would otherwise press Create); Ctrl+Enter presses Create
   box.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
@@ -154,6 +157,15 @@ export async function wizardDialog(doc: Document, o: { copy?: (text: string) => 
   // what to add
   const checks = WIZARD_OPTIONS.map(w => ({ w, c: check(w.label, checked.has(w.id)) }));
   for (const { w, c: ch } of checks) ch.el.title = w.instruction;
+  // a game gets sound effects unless the user has chosen otherwise (the box was ticked or unticked by hand)
+  const sound = checks.find(x => x.w.id === 'sound')!.c;
+  let soundChosen = last !== null;
+  sound.input.addEventListener('change', () => { soundChosen = true; });
+  box.addEventListener('input', () => {
+    if (soundChosen || sound.input.checked || !soundsLikeGame(box.value)) return;
+    sound.input.checked = true;
+    update();
+  });
 
   // how much
   const slider = (label: string, lo: string, hi: string, min: number, max: number, value: number) => {

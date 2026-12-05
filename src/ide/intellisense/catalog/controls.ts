@@ -107,6 +107,12 @@ GameView.DrawCircle: Draws a circle on the screen for one frame.
 GameView.Distance: Returns the distance between two points.
 GameView.Start: Starts the game (Tick events, movement and collisions).
 GameView.Stop: Stops the game.
+SoundFX.Play: Plays a sound: a name from Sounds or a recipe such as "coin" or "laser:pitch=1.5".
+SoundFX.PlayLoop: Plays a sound over and over until Stop is called with its name.
+SoundFX.Stop: Stops a sound by its name or recipe, or every sound without one.
+SoundFX.IsPlaying: Returns whether this sound (or any sound without one) is playing.
+SoundFX.Define: Adds or changes a named sound: Define "boom", "explosion:length=1".
+SoundFX.SaveWav: Writes a sound to a WAV file.
 `);
 
 const EVENT_INFO = table(`
@@ -241,6 +247,7 @@ NewMonth: Happens when the user chooses another month.
 NewYear: Happens when the user chooses another year.
 GameView.Tick: Happens every frame of the game; DeltaTime is the seconds since the last one.
 GameView.Collision: Happens when two sprites start to overlap.
+SoundFX.Done: Happens when a sound has finished playing; Name is its name or recipe.
 GameView.Arrived: Happens when a sprite reaches the place MoveTo sent it to.
 GameView.KeyDown: Happens when a key is pressed anywhere in the window.
 GameView.KeyUp: Happens when a key is let go anywhere in the window.

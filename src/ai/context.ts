@@ -1,4 +1,5 @@
 // Builds the text the AI sees: control type reference, form descriptions and chat messages.
+import { projectHasSound, SOUND_NOTES } from './soundNotes';
 import type { Expr, ModuleAst, Param, ProcDecl, VarDecl, VBTypeName } from '../lang/ast';
 import { fileManagerName, isMac, osName, winPaths } from '../platform';
 import { parseModuleLenient } from '../lang/parser';
@@ -77,10 +78,15 @@ export const GAME_NOTES = (
     + ' If A.Tag = "rock" Or B.Tag = "rock"). Colours: "red", "#rrggbb" or RGB(...). Store game state in module-level variables; set the starting sprites in Form_Load.'
 ).trim();
 
+/** Control types left out of the system prompt (its budget): their members come with their notes, sent only with a project
+ *  or request that uses them (SoundFX: the sound notes). */
+const NOTES_ONLY: ReadonlySet<ControlType> = new Set<ControlType>(['SoundFX']);
+
 /** One line per control type, e.g. "CommandButton: Caption, Default, … | events: Click, … | methods: …". */
 export function describeControlTypes(): string {
   const lines: string[] = [];
   for (const td of Object.values(CONTROL_TYPES)) {
+    if (NOTES_ONLY.has(td.type)) continue;
     const props = td.props.filter(p => !COMMON.has(p.name.toLowerCase()) && (p.designTime || p.runtime !== 'none') && !(p.name in FONT_ALIASES && !p.designTime)).map(p => propText(p, td.type));
     const methods = td.methods.filter(m => !BASE_METHODS.has(m.name.toLowerCase())).map(m => m.name);
     let line = `${td.type}: ${props.join(', ')}`;
@@ -131,6 +137,7 @@ export function describeControlTypes(): string {
     + ' An Agent is invisible: Agent1.Characters.Load "Robby" (or "Wizard"), then Set c = Agent1.Characters("Robby"): c.Show, c.Speak "Hi", c.Play "Wave" (Greet, Think, Explain, Congratulate, Surprised, Idle),'
     + ' c.MoveTo x, y and c.GestureAt x, y queue one after the other (pixels in the form); each returns a Request and raises Agent1_RequestComplete(Request).'
     + ' A GameView (VBGAME.OCX) is VibeBasic\'s 2D game control: use it for games or animations (sprites in pixels, a Tick event; its notes come with a project that has one).'
+    + ' A SoundFX (VBSOUND.OCX, invisible) makes sound effects without files, e.g. Sfx1.Play "coin" (its notes come when it is used).'
     + ' CheckBox.Value: 0/1/2, not True; OptionButton.Value: True/False.'
     + ' A Data control (DAO) or an Adodc (ADO) opens a SQLite database file (relative to App.Path, made when missing; no .mdb): Data1.DatabaseName = "people.db",'
     + ' Adodc1.ConnectionString = "Provider=SQLite;Data Source=people.db"; RecordSource is a table name or a SELECT. The recordset opens after Form_Load.'
@@ -411,6 +418,8 @@ function cutToFit(out: string[], from: number, budget: number): string {
 
 /** What a request may know besides the project: the server's context size and (code mode) the selected text. */
 export interface RequestOptions { contextTokens?: number; selection?: string | null;
+  /** Sound effects were asked for: the SoundFX notes go with the request even when no form has a SoundFX yet. */
+  sound?: boolean;
   /** A fix request: the values of the failing line's operands in the stopped frame ("Text1.Text = \"twelve\""). */
   lineValues?: string[] }
 
@@ -422,11 +431,12 @@ const codeSystemPrompt = (): string => codeSystem ??= `${forOs(CODE_SYSTEM_PROMP
 const formSystemPrompt = (): string => formSystem ??= `${forOs(FORM_SYSTEM_PROMPT)}${describeControlTypes()}\n${LANGUAGE_REFERENCE}`;
 
 /** The form description (or, for a module, the project's forms) followed by the project symbols, when there are any. */
-function projectContext(p: Project, itemId: string, form: FormDef | undefined, map = false): string {
+function projectContext(p: Project, itemId: string, form: FormDef | undefined, map = false, sound = false): string {
   const head = form ? `Form description:\n${describeForm(form, { map })}` : `Forms in the project:\n${describeProjectForms(p)}`;
   const symbols = describeProjectSymbols(p, itemId, !!form);
   const game = p.forms.some(f => f.controls.some(c => c.type === 'GameView')) ? `\n\nGameView notes:\n${GAME_NOTES}` : '';
-  return (symbols ? `${head}\n\nProject symbols (other modules and forms):\n${symbols}` : head) + game;
+  const notes = sound || projectHasSound(p) ? `\n\nSoundFX notes:\n${SOUND_NOTES}` : '';
+  return (symbols ? `${head}\n\nProject symbols (other modules and forms):\n${symbols}` : head) + game + notes;
 }
 
 export function buildCodeRequest(p: Project, itemId: string, cursorLine: number, userPrompt: string, opts: RequestOptions = {}): TextMessage[] {
@@ -434,7 +444,7 @@ export function buildCodeRequest(p: Project, itemId: string, cursorLine: number,
   const code = (form ?? module)?.code ?? '';
   const proc = listProcedures(code).find(pr => cursorLine >= pr.line && cursorLine <= pr.endLine);
   const parts = [
-    projectContext(p, itemId, form),
+    projectContext(p, itemId, form, false, opts.sound),
     `Code of ${codeOf(form, module)}:\n${codeForPrompt(code, { procName: proc?.name ?? null, mention: userPrompt }, codeBudget(opts.contextTokens))}`,
   ];
   if (opts.selection?.trim()) {
@@ -486,7 +496,7 @@ export function buildFixRequest(p: Project, itemId: string, err: FixError, vars:
   const what = err.compile ? `Compile error: ${err.description}` : `Run-time error ${err.number}: ${err.description}`;
   const lineText = (lines[err.line - 1] ?? '').trim();
   const parts = [
-    projectContext(p, itemId, form),
+    projectContext(p, itemId, form, false, opts.sound),
     `Code of ${codeOf(form, module)}:\n${codeForPrompt(code, { procName: proc?.name ?? null, mention: callers.join(' ') }, codeBudget(opts.contextTokens))}`,
     `Error: ${what}`,
     `Line ${err.line} in ${proc?.name ?? '(declarations)'}: ${lineText}`,
@@ -501,7 +511,7 @@ export function buildFixRequest(p: Project, itemId: string, err: FixError, vars:
 export function buildFormRequest(p: Project, formId: string, userPrompt: string, opts: RequestOptions = {}): TextMessage[] {
   const form = p.forms.find(f => f.id === formId);
   if (!form) throw new Error(`Unknown form ${formId}`);
-  const user = `${projectContext(p, formId, form, true)}\n\nForm code:\n${codeForPrompt(form.code, { procName: null, mention: userPrompt }, codeBudget(opts.contextTokens))}\n\nRequest: ${userPrompt}`;
+  const user = `${projectContext(p, formId, form, true, opts.sound)}\n\nForm code:\n${codeForPrompt(form.code, { procName: null, mention: userPrompt }, codeBudget(opts.contextTokens))}\n\nRequest: ${userPrompt}`;
   return [{ role: 'system', content: formSystemPrompt() }, { role: 'user', content: user }];
 }
 

@@ -75,10 +75,13 @@ test('enum properties list their values; the whole system prompt stays within bu
   expect(t).toContain('Timer: Interval | events: Timer');
   expect(t).toContain('+mouse MouseDown, MouseMove and MouseUp');
   expect(t).not.toContain('events: \n');
+  expect(t).not.toContain('SoundFX:');   // its members come with the sound notes
+  expect(t).toContain('A SoundFX (VBSOUND.OCX, invisible) makes sound effects');
   const p = project();
   for (const content of [buildCodeRequest(p, 'm1', 1, 'x')[0].content, buildFormRequest(p, p.forms[0].id, 'x')[0].content]) {
-    // card + control types + rules, at about 3.5 characters per token. 7,000 before the 0.8 components (about 25 more controls)
-    expect(content.length / 3.5).toBeLessThanOrEqual(10500);
+    // card + control types + rules, at about 3.5 characters per token. 7,000 before the 0.8 components (about 25 more controls),
+    // 10,500 before the SoundFX sentence (its members come with the sound notes, not here)
+    expect(content.length / 3.5).toBeLessThanOrEqual(10550);
   }
 });
 test('system prompts contain format rules', () => { expect(CODE_SYSTEM_PROMPT).toContain('```vb'); expect(FORM_SYSTEM_PROMPT).toContain('"ops"'); });
