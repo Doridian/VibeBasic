@@ -3,6 +3,7 @@
 // ping. Token counts while the reply streams are counted from the streamed pieces (about one token each on vLLM, Ollama and
 // llama.cpp), shown with "≈"; the server's exact counts replace them when it sends them at the end.
 import { h } from '../ui98/dom';
+import type { AnswerProgress } from './progress';
 import type { AiUsage } from './sse';
 
 /** What the dialog knows about the server and the request (the same for every round of one conversation). */
@@ -53,7 +54,7 @@ export class StreamStats {
     return ms >= 500 && out > 0 ? (out * 1000) / ms : null;
   }
   /** The lines of the panel at `now`. */
-  lines(now: number, info?: WaitInfo, ping?: number | null): [string, string][] {
+  lines(now: number, info?: WaitInfo, ping?: number | null, progress?: AnswerProgress | null): [string, string][] {
     const phase = this.firstAt === null ? 'Waiting for the first token' : this.answer ? 'Writing the answer' : 'Thinking';
     const elapsed = now - this.t0;
     const first = this.firstAt === null ? '' : ` (first token after ${secs(this.firstAt - this.t0)})`;
@@ -69,6 +70,8 @@ export class StreamStats {
       ['Speed:', rate === null ? '-' : `${exact ? '' : '≈ '}${rate.toFixed(1)} tokens/s`],
       ['Tokens:', split],
     ];
+    // what the answer holds so far and where it is (progress.ts), once it has started
+    if (progress) rows.push(['Answer:', progress.sofar], ['At:', progress.at]);
     if (info?.maxTokens) rows.push(['Budget:', `${Math.min(100, (out / info.maxTokens) * 100).toFixed(out / info.maxTokens < 0.1 ? 1 : 0)} % of ${n(info.maxTokens)} used`]);
     if (this.usage) rows.push(['Prompt:', `${n(this.usage.promptTokens)} tokens${this.usage.cachedTokens !== undefined ? ` (${n(this.usage.cachedTokens)} cached)` : ''}`]);
     if (info) rows.push(['Server:', `${hostLabel(info.baseUrl)} (${hostKind(info.baseUrl)})${ping === undefined || ping === null ? '' : ` · ping ${ping < 1 ? '<1' : n(ping)} ms`}`]);

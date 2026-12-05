@@ -33,6 +33,7 @@ import { stripThinking } from './clean';
 import { effortProfile, isReviewOk, REVIEW_REQUEST, withEffort, type EffortLevel } from './effortLevels';
 import { buildPlanRequest, parsePlan, withPlan, type WizardPlan } from './wizardPlan';
 import { pingOnce, statsPanel, StreamStats, type WaitInfo } from './waitStats';
+import { answerProgress, type AnswerProgress } from './progress';
 
 const VB_EXCLAMATION = 48;
 const TITLE = 'VibeBasic';
@@ -107,7 +108,12 @@ async function waitForReply(doc: Document, model: string, start: Start, log: Str
   const panel = statsPanel();
   let ping: number | null | undefined;
   void info?.ping?.().then(ms => { ping = ms; }, () => {});
-  const refresh = () => panel.update(stats.lines(Date.now(), info, ping));
+  // the progress line is worked out again only when more text came in
+  let progress: AnswerProgress | null = null, progressAt = -1;
+  const refresh = () => {
+    if (log.size !== progressAt) { progressAt = log.size; progress = answerProgress(log.answer()); }
+    panel.update(stats.lines(Date.now(), info, ping, progress));
+  };
   refresh();
   const labelEl = h('div', { class: 'ai-wait-label' }, label);
   const top = h('div', { style: 'display:flex;gap:8px;align-items:flex-start;margin-bottom:8px' }, panel.el, anim.el);

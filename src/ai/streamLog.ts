@@ -33,6 +33,16 @@ export class StreamLog {
     this.schedule();
   }
 
+  /** Every character added so far (it only grows; the progress line is worked out again only when it changed). */
+  get size(): number { return this.segs.reduce((n, g) => n + g.text.length, 0); }
+
+  /** The answer text of the request now streaming: what came after the last separator, without the thinking. */
+  answer(): string {
+    let i = this.segs.length;
+    while (i > 0 && this.segs[i - 1].kind !== 'sep') i--;
+    return this.segs.slice(i).filter(g => g.kind === 'content').map(g => g.text).join('');
+  }
+
   /** A line between the first answer and the retry. */
   separator(line = FIX_SEPARATOR): void {
     if (this.segs.length) this.segs.push({ kind: 'sep', text: `\n\n${line}\n\n`, shown: 0 });
