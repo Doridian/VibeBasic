@@ -295,9 +295,10 @@ export class RunSession implements Host, FormSession {
    * The program ends when no form is loaded and no code runs. Objects of class modules still alive then (kept in a
    * Collection, an array or a module-level variable) get their Class_Terminate first, as VB6 releases them.
    */
-  private maybeEnd(): void {
+  protected maybeEnd(): void {
     if (this.ended || this.program.state === 'running' || this.program.state === 'break') return;
     for (const f of this.allForms()) if (f.loaded) return;
+    if (this.keepsRunning()) return;
     if (this.program.liveObjects > 0 && !this.terminating) {
       this.terminating = true;
       void this.program.terminateObjects().finally(() => { this.queue.flush(); this.maybeEnd(); });
@@ -306,6 +307,12 @@ export class RunSession implements Host, FormSession {
     this.program.end();
   }
   private terminating = false;
+
+  /**
+   * True while the host shows windows of its own that run this program's code (a host's own kind of form): the program
+   * then does not end when no form of the project is loaded. A host that overrides it calls `maybeEnd` once they close.
+   */
+  protected keepsRunning(): boolean { return false; }
 
   /** Inet, Winsock, WebBrowser: made when the first such control is created; closed at the end of the program. */
   net(): NetSession {
