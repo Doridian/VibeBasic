@@ -14,34 +14,30 @@ Like the project? All support helps. Thank you in advance!
 
 ## What it does
 
-- **New and recent projects:** the startup chooser offers Standard EXE, MDI Application, Sub Main, Data Project and AI Wizard, plus Existing and Recent tabs. It also includes runnable Text Editor (plain-text files, File/Edit menus and a status line), Drawing App (colours, brush sizes and a canvas) and Serial Terminal (port, baud rate and text send/receive) presets with editable VB code. File > New Project opens it again; recently opened and saved projects also appear in the File menu.
+- **Projects:** start from Standard EXE, MDI Application, Sub Main, Data Project, VB Enterprise Edition Controls or the AI Wizard, or from a ready-made Text Editor, Drawing App or Serial Terminal.
 - **Form designer:** drag controls onto a form, set their properties and double-click to write event code.
-- **Menus:** Tools > Menu Editor (Ctrl+E) builds a form's menus as in VB6: `&` access keys, separators, submenus, Checked, Enabled and Visible, Shortcut keys, menu control arrays (`Load mnuMRU(i)` for a recent-files list) and `PopupMenu` for context menus. Each form window draws its own Win98 menu bar under its title bar, on every system (on macOS a program's menus never go into the menu bar at the top of the screen). On macOS a Ctrl shortcut also answers to Cmd, except Cmd+C, X, V, A, Z, W and Q, which stay with the Mac.
-- **MDI:** Project > Add MDI Form makes the project's MDI form (the AppWorkspace grey; it holds aligned controls such as a Toolbar, a StatusBar or a PictureBox with Align, and invisible ones). Forms with `MDIChild = True` open inside it as Win98 child windows that move, resize, minimize and maximize within it ("MDIForm1 - [Form2]"); `Arrange`, `ActiveForm`, the Window list menu and merged child menus work as in VB6, and `Dim f As New Form2: f.Show` opens another instance of a form.
-- **The VB6 language:** subs, functions, control arrays, `On Error`, `MsgBox`, `InputBox` and the familiar run-time error dialog. It also covers class modules (`Property Get/Let/Set`, `Event`/`RaiseEvent`/`WithEvents`, `Implements`), file I/O (`Open`, `Print #`, `Line Input`, `Get`/`Put`, `Dir`…), `SaveSetting`/`GetSetting`, `TypeOf`, named arguments, `Option Base`/`Compare`, `GoSub`, `#If`, the financial functions, `CreateObject` with ADO, `Scripting.Dictionary` and `FileSystemObject`, and VB6's own number and date rules.
-- **Graphics and printing:** `Print`, `Line`, `Circle`, `PSet`, `PaintPicture`, `ScaleMode`, `AutoRedraw` and the `Paint` event on forms and PictureBoxes; the `Printer` object and the `Printers` collection print through a print preview and the system's print dialog (on macOS also Save as PDF).
-- **Forms at run time:** `MousePointer` (the hourglass), the `Validate` event with `CausesValidation`, Alt+letter access keys, drag and drop (`DragDrop`/`DragOver`, OLE drag and drop with `DataObject`, and files dropped from Finder or Explorer), `Me.Controls`, `Forms`, `Clipboard` and `Screen`.
-- **Code window:** Visual Studio-style colours (or classic VB6), folding of procedures and blocks (Edit > Outlining, Ctrl+M), indentation guides, procedure separators, matching `If`/`End If` highlighting, and automatic `End` lines. IntelliSense with an explanation for each item: List Members (Ctrl+J), List Constants, Complete Word (Ctrl+Space), Parameter Info and Quick Info (hover or Ctrl+Shift+I).
-- **Run and debug:** F5 runs the program in real windows. Breakpoints (F9), stepping (F8), the Immediate, Locals, Watch and Call Stack windows, data tips and Set Next Statement work as in VB6. Edit and Continue: edit the code in break mode and F5 carries on with every variable kept. Programs can start in `Sub Main` and read `Command$`.
-- **Open VB6 projects:** File > Open Project reads `.vbp` projects with their `.frm`, `.frx`, `.bas` and `.cls` files, and shows a report of anything VibeBasic cannot use.
-- **Make app:** File > Make builds a standalone program from your project, with its icon and the version information from Project Properties > Make. On macOS it is an `.app` that also opens the file types you list. On Windows, Make writes a single `<Name>.exe` (the project's icon and version information in its resources; it runs on Windows 10 and 11, which have the WebView2 runtime). File types are not registered there: Open With passes the file to `Command$`. On Linux it writes the `<Name>` executable with a `<Name>.desktop` launcher and `<Name>.png` icon next to it (it needs WebKitGTK 4.1, as VibeBasic does). Make only replaces a program it made itself.
-- **Controls:** 59 control types across the built-in controls and 22 optional component libraries. A new project's toolbox starts with 19 built-in controls and Pointer. Enable the others under **Project > Components (Ctrl+T)**, or right-click the toolbox and choose Components; the selection is saved with each project:
-  - Common Controls: TreeView, ListView, Toolbar, StatusBar, ImageList, ImageCombo, CoolBar (bands host other controls), DTPicker, FlatScrollBar, Animation (GIF, APNG, WebP and MP4 instead of AVI) and others, plus the Access-style Calendar (MSCAL).
-  - Media and data: MSFlexGrid, MSChart, RichTextBox, MaskedEdit, MMControl and MediaPlayer.
+- **Menus:** the VB6 Menu Editor (Ctrl+E) with access keys, submenus, shortcuts, menu arrays and popup menus.
+- **MDI:** an MDI form with child windows, `Arrange`, a Window list and merged menus.
+- **The VB6 language:** subs, functions, classes with events, control arrays, `On Error`, file I/O, `SaveSetting`, ADO, `Dictionary`, `FileSystemObject` and VB6's own number and date rules.
+- **Graphics and printing:** `Line`, `Circle`, `PSet`, `PaintPicture` and `AutoRedraw`, and the `Printer` object with a print preview.
+- **Forms at run time:** drag and drop (also files from Finder or Explorer), `Validate`, `Clipboard`, `Screen`, `Forms` and the hourglass.
+- **Code window:** VB6 or Visual Studio colours, folding, and IntelliSense with a short explanation for each item.
+- **Run and debug:** F5 runs the program in real windows, with breakpoints, stepping, the Immediate, Locals, Watch and Call Stack windows, and Edit and Continue.
+- **Open VB6 projects:** reads `.vbp` projects with their `.frm`, `.frx`, `.bas` and `.cls` files.
+- **Make app:** builds a standalone program: an `.app` on macOS, a single `.exe` on Windows, an executable on Linux.
+- **Controls:** 59 control types. Turn on more under **Project > Components (Ctrl+T)**:
+  - Common Controls: TreeView, ListView, Toolbar, StatusBar, ImageList, CoolBar, DTPicker, Calendar and more.
+  - Media and data: MSFlexGrid, MSChart, RichTextBox, MaskedEdit and MediaPlayer.
   - Networking: WebBrowser, Inet and Winsock.
-  - Serial ports and system information: MSComm (for an Arduino or a 3D printer over USB) and SysInfo. `CommPort` n opens COMn on Windows (as in VB6), the n-th `/dev/cu.*` device on macOS and the n-th `/dev/ttyUSB*` or `/dev/ttyACM*` device on Linux; the extra property `PortName` takes the port itself, e.g. `MSComm1.PortName = "/dev/cu.usbmodem1101"` or `"COM5"`.
-  - Databases: the Data control, the ADO Data Control, DataGrid, DataList and DataCombo, with data binding. They use SQLite files (`.db`) instead of Jet `.mdb` files.
-  - Sheridan 3D controls: SSPanel (with the flood bar), SSFrame, SSCommand, SSCheck, SSOption and SSRibbon.
-  - Microsoft Agent, with characters of its own.
-- **AI assistant:** connects to any OpenAI-compatible server, such as Ollama or vLLM.
-  - **AI Wizard** under Tools or File > New Project builds a new program from your description. Pick an example, colours, language, form size and improvements, then review the request before creating it. You can explore the wizard before setting up an AI server.
-  - Ask AI (Ctrl+I) writes code in the code window, or lays out controls in the form designer.
-  - The Ask AI dialog shows the context to send. Choose selected code, the current procedure or the whole code file; optionally ask for a minimal change, preserve the layout or request an explanation. Include a schematic of the current form from either the designer or its code window, and attach up to two reference images (PNG, JPEG or WebP, at most 5 MiB each). Thumbnails and remove buttons let you review the attachments before sending. These choices do not change the global AI preferences; if a server omits images, the answer or proposal shows a warning.
-  - **Ask AI** in the error dialog suggests a fix for the line that failed.
-  - Every suggestion is shown as a preview. You can refine it with **Change...**, and it is applied as one undo step.
-  - With a vision model, the AI sees a picture of your form. A layout check catches overlapping controls and cut-off captions, and the AI places controls relative to each other ("below Text1", "arrange as a row").
-  - Generated code is checked before you see it: syntax, event signatures, missing procedures and wrong properties. Problems go back to the model once.
-  - Questions get plain answers. Tools > AI Log shows each request's model, token counts, timing and outcome.
+  - Serial ports: MSComm, for an Arduino or a 3D printer over USB.
+  - Databases: Data, ADO Data, DataGrid, DataList and DataCombo, on SQLite files.
+  - Sheridan 3D controls and Microsoft Agent, with characters of its own.
+- **AI assistant:** works with any OpenAI-compatible server, such as Ollama, LM Studio or vLLM:
+  - **AI Wizard** builds a whole program from your description.
+  - **Ask AI** (Ctrl+I) writes code or lays out controls, and suggests a fix when the program stops on an error.
+  - **Run, Test and Fix with AI** tries your program and fixes run-time errors.
+  - **Effort** sets how hard the AI works: from Quick to Maximum, where it plans, tests and reviews its own answer.
+  - With a vision model the AI sees your form. Every change is shown as a preview first and can be undone in one step.
 
 ![The AI Wizard: a program description, look and improvements, and the request the AI gets](docs/images/ai-wizard.jpg)
 
