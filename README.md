@@ -94,22 +94,17 @@ APPLE_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)"
 
 ## AI setup
 
-In the desktop app, **Tools > Options > AI > Search LAN...** finds AI servers on this computer, your local network or Tailscale. Select the networks/devices and ports to check, then press Start. Choose a result and press Use to fill the server URL and model; press OK in Options to keep them. The search shows each server's kind, models and response time, supports Stop/Close, and remembers your ports and five recent server URLs.
+1. Open **Tools > Options > AI**.
+2. Enter the server's base URL, such as `http://<host>:11434/v1` for Ollama or `http://<host>:8000/v1` for vLLM. Or press **Search LAN...** to find servers on this computer, your network or Tailscale.
+3. Press **Test Connection**. It picks the model and finds out whether it can see pictures.
 
-For **Tailscale**, connect its desktop client and tick **Include Tailscale peers**. VibeBasic reads the local client's known online IPv4 peers and lists them individually; select the devices to check. Untick LAN networks to search only Tailscale. The full Tailscale address range is never swept. The AI server must listen on its Tailscale address or all interfaces, and your tailnet's access policy must allow the chosen port. Peer connections allow two seconds for direct or relayed connections. If Tailscale is missing or disconnected, the dialog explains how to reconnect and LAN search remains available.
+Good to know:
 
-The default ports are 11434 (Ollama), 1234 (LM Studio), 8000 (vLLM) and 8080 (llama.cpp). LAN discovery checks selected private IPv4 networks, capped to /24; link-local networks are optional. LAN and Tailscale discovery together are capped to 1,024 hosts, plus localhost. Merely opening the dialog sends no probes. Your API key is excluded from discovery unless you select **Use API key when searching**. A server must listen on the relevant network address and allow the chosen port through its firewall to be found. Search LAN requires the macOS, Windows or Linux desktop app.
-
-Set up the AI under Tools > Options > AI. Enter the server's base URL, for example `http://<host>:11434/v1` for Ollama or `http://<host>:8000/v1` for vLLM, and press Test Connection: it picks the model, and finds out whether the server understands pictures and structured output. A vision model (such as Qwen3-VL or a multimodal Qwen) lets the AI see your forms. Thinking sets reasoning effort. Medium is the default; Low, Medium and XHigh are available (with legacy High and Server default choices). The **Output budget (tokens)** field sets `max_tokens`, initially 65536: reasoning and the final answer share this budget. It is separate from the model’s total context window, which also contains input and images. Fast follow-up rounds are opt-in; otherwise follow-ups keep your selected effort. Ask AI and the AI Wizard also have **Effort** (Quick, Normal, Thorough, Maximum) for each request: Thorough and Maximum think extra high, make more check-and-fix rounds and have the AI review its answer against your request before you see it. They are slower, but get hard requests right more often. At these levels the AI Wizard also plans the program first, with test cases, and checks the finished program against them. The review sees a picture of the proposed form, and Maximum writes three answers at once and goes on with the best.
-
-If a response reaches `finish_reason=length`, VibeBasic reports that the output limit was reached and does not retry or continue automatically. Reasoning alone, an empty answer or an interrupted response is not a successful result. Tool calls stay separate from answer text; VibeBasic does not execute them automatically. HTTP failures, timeouts and refused connections have distinct outcomes.
-
-**Tools > AI Log** shows content-free diagnostics: client/server request IDs, model, reasoning effort, `max_tokens`, token usage (including reasoning when reported), HTTP status, finish reason, duration and failure category. It does not record prompts, pictures, reasoning text, answer text, tool arguments or raw server error bodies. Counts not reported by the server are shown as unavailable.
-
-
-To create a program, choose **Tools > AI Wizard...** or **File > New Project > AI Wizard**. Start from an example or describe your own program, choose its colours, language and size, and adjust the improvements and sliders. The request updates as you make choices; Copy puts it on the clipboard. Press Create to ask the AI, then review the generated form and code before applying them.
-
-You can open and explore the wizard before configuring AI. If setup is needed when you press Create, save the server and model in Options to continue with the same request. If you turned off the startup chooser, the wizard remains available under Tools; **Tools > Options > General > Prompt for project at startup** restores the chooser.
+- **Search LAN** checks the usual ports (Ollama 11434, LM Studio 1234, vLLM 8000, llama.cpp 8080) only when you press Start, and sends your API key only if you tick that. For Tailscale, tick **Include Tailscale peers** and choose the devices.
+- A **vision model** (such as Qwen3-VL) lets the AI see your forms.
+- **Thinking** and **Output budget** are set in Options and can be changed for each request in Ask AI. **Effort** (Quick, Normal, Thorough, Maximum) trades speed for better answers.
+- **Tools > AI Log** shows the model, token counts, timing and outcome of each request, never your prompts or answers.
+- You can explore the AI Wizard before setting up a server. It asks for the setup when you press Create.
 
 ## Status
 
