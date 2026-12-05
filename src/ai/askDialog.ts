@@ -20,7 +20,7 @@ import { fitText, layoutProblems, snapNearMisses } from './layoutCheck';
 import { LoopWatch } from './loopDetect';
 import { addAiLogEntry, newAiRequestId, describeRequest, finishAiLogEntry, type AiLogEntry, type AiLogMode } from './aiLog';
 import { isProse, questionMode, showAnswer } from './answerDialog';
-import { FORM_RESPONSE_FORMAT, FORM_STRUCTURED_OUTPUTS, NOT_UNDERSTOOD, applyFormOpsToClone, describeOps, formOpsToCommand, growForOverflow, parseFormOps } from './formMode';
+import { FORM_CHANGES_ONLY, FORM_RESPONSE_FORMAT, FORM_STRUCTURED_OUTPUTS, NOT_UNDERSTOOD, applyFormOpsToClone, describeOps, formOpsToCommand, growForOverflow, joinFormOps, parseFormOps, resendsWholeAnswer, type ParsedFormOps } from './formMode';
 import { type PreviewResult, showCodePreview, showFormPreview } from './previewDialogs';
 import { type AiSettings, loadAiSettings } from './settings';
 import { AI_CUT_OFF, AI_EMPTY_ANSWER, type AiChatOptions, type AiUsage, type AiResponseMetadata } from './sse';
@@ -517,7 +517,12 @@ interface ConverseOptions<A = unknown> { mode: AiLogMode; structured?: Structure
   /** The waiting dialog's label for the first round instead of "Waiting for <model>..." (the run and fix names the error). */
   waitLabel?: string;
   /** A picture for the review round (form mode: the proposed form), or null. */
-  reviewPicture?: (a: A) => Promise<string | null> }
+  reviewPicture?: (a: A) => Promise<string | null>;
+  /**
+   * Check-and-fix rounds and review corrections that answer with only the changes (form mode): `ask` is appended to the
+   * complaint and replaces the review's last line, and `analyse` reads the reply as changes to the answer it fixes.
+   */
+  changesOnly?: { ask: string; analyse: (text: string, previous: A) => Understood<A> } }
 
 /**
  * The shared flow: send `first`, check the answer (check-and-fix and review rounds as the Effort says), show the preview, and on Change... send the conversation
@@ -796,8 +801,10 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     const rounds = Math.max(1, profile.repairRounds);
     for (let r = 1; r <= rounds; r++) {
       const problems = got.result?.problems.length ? got.result.problems : !got.result ? got.refused?.problems : undefined;
+      // with an answer to fix, only its changes come back (form mode); without one, the whole answer
+      const fixing = co.changesOnly && got.result ? got.result : null;
       const complaint = problems?.length
-        ? `Your answer has these problems:\n${problems.map(p => `- ${p}`).join('\n')}\nFix them and answer again in exactly the same format.`
+        ? `Your answer has these problems:\n${problems.map(p => `- ${p}`).join('\n')}\n${fixing ? `Fix them. ${co.changesOnly!.ask}` : 'Fix them and answer again in exactly the same format.'}`
         : !got.result && got.jsonReason !== null ? `Your answer was not valid JSON (${got.jsonReason}). Answer again with ONLY the JSON object.` : null;
       if (!complaint) break;
       // Layout problems come with a picture of the proposal.
@@ -810,7 +817,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       // A cancelled check round keeps the best answer (its problems are listed in the preview), as an error does.
       if (ide.project !== project || (again.kind === 'cancel' && !got.result)) return { kind: 'cancel' };
       if (again.kind !== 'reply') break;
-      const second = analyse(again.text);
+      const second = fixing ? co.changesOnly!.analyse(again.text, fixing) : analyse(again.text);
       if (garbled(second, again.text) && lastEntry) lastEntry.status = 'not understood';
       const answered = [...followUp, { role: 'assistant' as const, content: again.text }];
       if (second.result && (!got.result || hasFewerProblems(second.result.problems, got.result.problems))) {
@@ -825,7 +832,8 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     if (got.result && !got.result.problems.length && !co.auto) {
       let reviewed = false, corrected = 0;
       for (let r = 1; r <= profile.reviewRounds; r++) {
-        const text = trimConversation([...convo, { role: 'user', content: REVIEW_REQUEST }], budget);
+        const request = co.changesOnly ? [...REVIEW_REQUEST.split('\n').slice(0, -1), `Otherwise answer with the corrections. ${co.changesOnly.ask}`].join('\n') : REVIEW_REQUEST;
+        const text = trimConversation([...convo, { role: 'user', content: request }], budget);
         // form mode at Thorough and Maximum: the model sees the form it proposed
         const picture = profile.pictureReview && co.reviewPicture && got.result && picturesOn(settings) ? await co.reviewPicture(got.result) : null;
         const asked = picture ? withPicture(text, picture, '\nThis is how your proposal looks; check the layout too: nothing overlaps or is cut off, and it looks as asked.') : text;
@@ -836,7 +844,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
         if (look.kind !== 'reply') break;   // cancelled or failed: the answer as it was
         reviewed = true;
         if (isReviewOk(stripThinking(look.text))) break;
-        const second = analyse(look.text);
+        const second = co.changesOnly && got.result ? co.changesOnly.analyse(look.text, got.result) : analyse(look.text);
         if (!second.result || hasFewerProblems(got.result?.problems ?? [], second.result.problems)) {
           if (lastEntry) lastEntry.status = 'not understood';
           break;
@@ -946,9 +954,32 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
   type A = { parsed: Extract<ReturnType<typeof parseFormOps>, { ok: true }>; notes: string[]; problems: string[]; proposed: FormDef | null; layout: boolean };
   // the problems the form already has, all of them, by rule and controls (their numbers may change)
   const before = new Set(layoutProblems(form).map(p => p.key));
-  const analyse = (text: string): Understood<A> => {
+  const analyse = (text: string): Understood<A> => checked(notes => parseFormOps(text, form, code => fixEventNames(form, code, notes)));
+  /**
+   * A changes-only reply (check-and-fix, review): read against the form as the previous answer left it, then joined to that
+   * answer so the checks, the preview and OK see one whole answer. A reply that sends the whole answer again is read as one.
+   */
+  const analyseChanges = (text: string, previous: A): Understood<A> => {
+    const base = previous.proposed;
+    if (!base) return analyse(text);
+    return checked(notes => {
+      const asChanges: string[] = [], asWhole: string[] = [];
+      const changes = parseFormOps(text, base, code => fixEventNames(base, code, asChanges));
+      if (!changes.ok) return changes;
+      // read as a whole answer too: it is one when it adds again what the previous answer added, or fits the form better so
+      const whole = parseFormOps(text, form, code => fixEventNames(form, code, asWhole));
+      if (whole.ok && (resendsWholeAnswer(previous.parsed, changes) || (whole.issues?.length ?? 0) < (changes.issues?.length ?? 0))) {
+        notes.push(...asWhole);
+        return whole;
+      }
+      notes.push(...asChanges);
+      return joinFormOps(previous.parsed, changes);
+    });
+  };
+  /** The checks of a parsed answer (for the form itself): its problems for a check-and-fix round, notes, and the proposed form. */
+  const checked = (parse: (notes: string[]) => ParsedFormOps): Understood<A> => {
     const notes: string[] = [];
-    let parsed = parseFormOps(text, form, code => fixEventNames(form, code, notes));
+    let parsed = parse(notes);
     // usable JSON whose every op was dropped: the retry hears why, as problems (not as "not valid JSON")
     if (!parsed.ok) return parsed.issues?.length ? { result: null, jsonReason: null, refused: { problems: parsed.issues, details: parsed.issues.join('\n') } } : { result: null, jsonReason: parsed.reason };
     const extra = parsed.ops.filter((o): o is Extract<typeof o, { op: 'add' }> => o.op === 'add').map(o => ({ name: o.name, type: o.type }));
@@ -1018,7 +1049,8 @@ export async function runFormConversation(s: AiSession, o: { first: ChatMessage[
       catch (e) { await warn(doc, e instanceof Error ? e.message : String(e)); }
     }, { mode: 'form', structured: { responseFormat: FORM_RESPONSE_FORMAT, structuredOutputs: FORM_STRUCTURED_OUTPUTS },
       complaintPicture: !s.request || s.request.formPicture ? a => (a.layout && a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
-      reviewPicture: !s.request || s.request.formPicture ? a => (a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined });
+      reviewPicture: !s.request || s.request.formPicture ? a => (a.proposed ? pictureOf(a.proposed) : Promise.resolve(null)) : undefined,
+      changesOnly: { ask: FORM_CHANGES_ONLY, analyse: analyseChanges } });
 }
 
 /** CommandButtons the ops add whose Click procedure is missing, and buttons and menu items whose Click procedure has no

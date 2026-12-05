@@ -643,6 +643,46 @@ export function parseFormOps(reply: string, form: FormDef, fixCode?: (code: stri
     ...(renamed.length ? { renamed } : {}), ...(issues.length ? { issues } : {}) };
 }
 
+/**
+ * What a check-and-fix round (and a review that finds something) asks for in form mode: only the changes to the last answer,
+ * not the whole answer again. A layout fix used to resend every op and all the code (live 2026-12-05: four rounds of ~17,600
+ * characters each, mostly the same 14,000 characters of code, 311 of 418 seconds of the request).
+ */
+export const FORM_CHANGES_ONLY = 'Answer in the same JSON format with only the changes to your last answer: the ops that fix it (they are applied after '
+  + 'your earlier ops) and, in "code", only the procedures you change, each complete. Leave out "code" when the code stays the same, '
+  + 'and never repeat an op or a procedure that does not change.';
+
+/**
+ * A changes-only answer (`changes`, parsed against the form as `previous` left it) joined to `previous` (parsed against the
+ * form itself): one answer for that form, as if the model had sent it whole. The code is already merged into the previous
+ * code; the code text the checks read is the previous one with the changed procedures in it.
+ */
+export function joinFormOps(previous: Ok, changes: Ok): Ok {
+  const codeText = changes.codeText === undefined ? previous.codeText
+    : previous.codeText === undefined ? changes.codeText
+    : applyCodeProposal(previous.codeText, changes.codeText, null, null)?.source ?? `${previous.codeText}\n\n${changes.codeText}`;
+  // a procedure the previous answer added stays "added" (it is new to the form), whatever the change did to it
+  const kinds = new Map((previous.codeChanges ?? []).map(c => [c.name.toLowerCase(), c] as const));
+  for (const c of changes.codeChanges ?? []) if (kinds.get(c.name.toLowerCase())?.kind !== 'added') kinds.set(c.name.toLowerCase(), c);
+  const code = changes.code ?? previous.code;
+  const explanation = changes.explanation ?? previous.explanation;
+  return {
+    ok: true, ops: [...previous.ops, ...changes.ops], code, warnings: [...new Set([...previous.warnings, ...changes.warnings])],
+    ...(explanation !== undefined ? { explanation } : {}), ...(kinds.size ? { codeChanges: [...kinds.values()] } : {}),
+    ...(code !== null && codeText !== undefined ? { codeText } : {}), ...(changes.codeSkipped ? { codeSkipped: changes.codeSkipped } : {}),
+    ...(changes.renamed ? { renamed: changes.renamed } : {}), ...(changes.issues ? { issues: changes.issues } : {}),
+  };
+}
+
+/**
+ * Whether a reply meant as changes only is the whole answer again after all: it adds again controls the previous answer
+ * added, so parsed against the form as that answer left it, those adds came back renamed.
+ */
+export function resendsWholeAnswer(previous: Ok, changes: Ok): boolean {
+  const added = new Set(previous.ops.flatMap(o => (o.op === 'add' ? [o.name.toLowerCase()] : [])));
+  return (changes.renamed ?? []).some(r => added.has(r.from.replace(/\(\d+\)$/, '').toLowerCase()));
+}
+
 /** The most a control may stick out past the form's right or bottom edge for the form to grow instead of a model round. */
 export const AUTO_GROW_MAX = 240;
 /** The margin the grown form leaves after the control that stuck out furthest. */
