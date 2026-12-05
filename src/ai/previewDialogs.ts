@@ -8,6 +8,9 @@ import type { Asset, FormDef } from '../model/types';
 const KIND_LABEL = { replaced: 'Replace', added: 'Add', body: 'Replace body of', selection: 'Replace selection in', declarations: 'Add declarations' } as const;
 const metricsLine = (metrics?: string): HTMLElement[] => metrics ? [h('div', { class: 'ai-metrics', style: 'color:#808080;margin-bottom:4px' }, metrics)] : [];
 const CELL = 'margin:0;padding:0 3px;white-space:pre;font:13px "Courier New",monospace;min-height:15px;';
+const SUNKEN = 'background:#fff;box-shadow:inset -1px -1px #fff,inset 1px 1px #808080,inset -2px -2px #dfdfdf,inset 2px 2px #0a0a0a;padding:4px;overflow:auto;';
+/** Keeps a preview's content inside the IDE window; anything past that scrolls. */
+const FIT = 'max-height:calc(100vh - 110px);overflow:auto;';
 interface PreviewContext { explanation?: string; imageWarnings?: string[] }
 const contextLines = (context?: PreviewContext): HTMLElement[] => [
   ...(context?.explanation ? [h('div', { class: 'ai-explanation', style: 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:100px;overflow:auto;margin-bottom:8px' }, context.explanation)] : []),
@@ -64,11 +67,19 @@ export async function showCodePreview(doc: Document, before: string, after: stri
   const col = (title: string, body: HTMLElement) => h('div', { style: 'display:flex;flex-direction:column;min-width:0' },
     h('div', { style: 'font-weight:bold;padding-bottom:2px' }, title),
     h('div', { class: 'ai-pane', style: 'background:#fff;box-shadow:inset -1px -1px #fff,inset 1px 1px #808080,inset -2px -2px #dfdfdf,inset 2px 2px #0a0a0a;padding:2px;overflow:auto;max-height:320px;width:340px' }, body));
-  const list = h('ul', { class: 'ai-changes', style: 'margin:8px 0 0;padding-left:18px' },
+  const list = h('ul', { class: 'ai-changes', style: 'margin:0;padding-left:18px' },
     ...changes.map(c => h('li', {}, `${KIND_LABEL[c.kind]} ${c.name}`)));
-  const content = h('div', {}, ...metricsLine(metrics), ...contextLines(context), h('div', { style: 'display:flex;gap:8px' }, col('Before', left), col('After', right)),
-    h('div', { style: 'margin-top:8px' }, 'Changes:'), list,
-    ...errorLines(errors), ...warnings.map(t => h('div', { class: 'ai-warning', style: 'color:#808080;margin-top:4px' }, t)));
+  const notes = [...errorLines(errors), ...warnings.map(t => h('div', { class: 'ai-warning', style: 'color:#808080;margin-top:4px' }, t))];
+  // Long proposals: the change list and the warnings scroll in their own boxes, side by side, so the dialog stays on screen.
+  const bottom = h('div', { style: 'display:flex;gap:8px;margin-top:8px' },
+    h('div', { style: 'display:flex;flex-direction:column;min-width:0;width:340px' },
+      h('div', { style: 'padding-bottom:2px' }, `Changes (${changes.length}):`),
+      h('div', { class: 'ai-changes-box', style: `${SUNKEN}max-height:140px` }, list)),
+    ...(notes.length ? [h('div', { style: 'display:flex;flex-direction:column;min-width:0;width:340px' },
+      h('div', { style: 'padding-bottom:2px' }, `Warnings (${errors.length + warnings.length}):`),
+      h('div', { class: 'ai-notes-box', style: `${SUNKEN}max-height:140px;overflow-wrap:anywhere` }, ...notes))] : []));
+  const content = h('div', { style: FIT }, ...metricsLine(metrics), ...contextLines(context), h('div', { style: 'display:flex;gap:8px' }, col('Before', left), col('After', right)),
+    bottom);
   return previewLoop(doc, () => showDialog98(doc, {
     title: 'AI Suggestion', content,
     buttons: [...okCancel(errors), ...(canChange ? [{ label: 'Change...', value: 'change' }] : [])],
@@ -96,7 +107,7 @@ export async function showFormPreview(doc: Document, after: FormDef, lines: stri
   const left = h('div', { class: 'ai-ops', style: 'width:260px;max-height:320px;overflow:auto;background:#fff;padding:4px;box-shadow:inset -1px -1px #fff,inset 1px 1px #808080,inset -2px -2px #dfdfdf,inset 2px 2px #0a0a0a' },
     ...(lines.length ? lines : ['(no changes)']).map(t => h('div', { class: 'ai-op' }, t)),
     ...errorLines(errors), ...warnings.map(t => h('div', { class: 'ai-warning', style: 'color:#808080;margin-top:4px' }, t)));
-  const content = h('div', {}, ...metricsLine(metrics), ...contextLines(context), h('div', { style: 'display:flex;gap:8px;align-items:flex-start' }, left, frame));
+  const content = h('div', { style: FIT }, ...metricsLine(metrics), ...contextLines(context), h('div', { style: 'display:flex;gap:8px;align-items:flex-start' }, left, frame));
   return previewLoop(doc, async () => {
     for (;;) {
       const v = await showDialog98(doc, {
