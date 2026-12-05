@@ -76,6 +76,9 @@ interface StartUi { setLabel(text: string): void; wrapUp?: AbortSignal;
 /** The waiting dialog's label once Wrap up was pressed, and the line in the streamed text before the new answer. */
 export const WRAP_UP_LABEL = 'Wrapping up: asking for a short, complete answer...';
 const WRAP_UP_SEPARATOR = '--- Wrap up: a short, complete answer ---';
+/** The same wrap-up, automatic, when a request ended with thinking and no answer (the label, and the line in the streamed text). */
+export const NO_ANSWER_LABEL = 'The AI thought but gave no answer; asking for a short, complete answer...';
+const NO_ANSWER_SEPARATOR = '--- No answer after the thinking: a short, complete answer ---';
 /** The request after Wrap up while the AI was still thinking (no answer text yet). */
 export const WRAP_UP_NOW = 'Stop deliberating and answer now: give your best complete answer at once, as short as it can be, in exactly the format asked for.';
 /** The request after Wrap up once the answer had started (it follows the unfinished answer). */
@@ -467,6 +470,12 @@ export const AI_STUCK = 'The AI got stuck repeating itself. Try again, rephrase 
 export const LOOP_PENALTY = 0.3;
 /** "baseUrl|model" of servers that rejected the penalties in this session. */
 const noPenalties = new Set<string>();
+/**
+ * "baseUrl|model" of servers whose request looped while it carried the form picture or the structured output: their later
+ * requests in this session go without both from the start, as the retry after a loop does (live 2026-12-05,
+ * qwen4-35b-a3b: the first form request looped on its first op 3 times in 3, the retry without them did not).
+ */
+const loopProne = new Set<string>();
 const rejectsPenalties = (message: string): boolean => /\b(400|422)\b/.test(message) && /presence_penalty|penalt/i.test(message);
 
 /** Whether a request is a question (questionMode): its reply is shown as text; 'unless-code': unless it has usable code. */
@@ -619,7 +628,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     }
     let preparedRequest: PreparedRequest | undefined;
     const prepared = (): PreparedRequest => {
-      const max = !afterLoop && picturesOn(settings) ? pictureLimit.get(server) ?? MAX_PICTURES : 0;
+      const max = !afterLoop && !loopProne.has(server) && picturesOn(settings) ? pictureLimit.get(server) ?? MAX_PICTURES : 0;
       // Same messages keep any prompt-specific limit through format or transport retries.
       if (preparedRequest?.source === current && preparedRequest.maxPictures === max) return preparedRequest;
       const messages = limitPictures(current, max);
@@ -661,7 +670,7 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     };
     const plain = async (request: PreparedRequest, m: AiLogMode): Promise<string> => {
       const so = co.structured;
-      if (so === undefined || free || afterLoop || noStructuredOutput.has(server)) return capped(request, o, m);
+      if (so === undefined || free || afterLoop || loopProne.has(server) || noStructuredOutput.has(server)) return capped(request, o, m);
       const field = settings.serverKind === 'vllm' ? { structuredOutputs: so.structuredOutputs } : { responseFormat: so.responseFormat };
       // the whitespace runaway is stopped as soon as it shows, not at max_tokens
       const inner = new AbortController();
@@ -709,6 +718,8 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
       catch (e) {
         // A loop: once more with a nudge and mild penalties, without picture and structured output; a second loop gives up.
         if (o.signal?.aborted || !isLoop(e)) throw e;
+        const structured = co.structured !== undefined && !free && !afterLoop && !loopProne.has(server) && !noStructuredOutput.has(server);
+        if (structured || hasPictures(preparedRequest?.messages ?? [])) loopProne.add(server);
         log.separator(LOOP_SEPARATOR);
         ui.setLabel(LOOP_RETRY_LABEL);
         current = [...all, { role: 'user', content: LOOP_NUDGE }];
@@ -722,9 +733,12 @@ async function converse<A extends { notes: string[]; problems: string[] }>(
     catch (e) {
       // Wrap up (not Cancel): the unfinished answer goes back with the request to finish it briefly, thinking low. The
       // wrap-up request itself runs to its end: only Cancel stops it.
-      if (outer.signal?.aborted || !ui.wrapUp?.aborted) throw e;
-      if (!ui.quiet) log.separator(WRAP_UP_SEPARATOR);
-      ui.setLabel(WRAP_UP_LABEL);
+      // A request that ended with thinking only gets the same wrap-up, once, instead of the error (live 2026-12-05: the retry
+      // after a loop thought for 23,348 tokens and stopped without an answer, and the whole request was lost).
+      const noAnswer = !ui.wrapUp?.aborted && classifyAiError(e instanceof Error ? e.message : String(e)) === 'empty_answer';
+      if (outer.signal?.aborted || !(ui.wrapUp?.aborted || noAnswer)) throw e;
+      if (!ui.quiet) log.separator(noAnswer ? NO_ANSWER_SEPARATOR : WRAP_UP_SEPARATOR);
+      ui.setLabel(noAnswer ? NO_ANSWER_LABEL : WRAP_UP_LABEL);
       current = wrapUpMessages(current, partial.content);
       level = 'low';
       attempts = 0;

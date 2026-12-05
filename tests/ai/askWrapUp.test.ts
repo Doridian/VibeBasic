@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Wrap up in the waiting dialog: the request in flight stops, and a short, complete answer is asked for in the same dialog.
 import { afterEach, expect, test, vi } from 'vitest';
-import { WRAP_UP_ANSWER, WRAP_UP_KEEP, WRAP_UP_LABEL, WRAP_UP_NOW, askAi, wrapUpMessages } from '../../src/ai/askDialog';
+import { NO_ANSWER_LABEL, WRAP_UP_ANSWER, WRAP_UP_KEEP, WRAP_UP_LABEL, WRAP_UP_NOW, askAi, wrapUpMessages } from '../../src/ai/askDialog';
+import { AI_EMPTY_ANSWER } from '../../src/ai/sse';
 import { aiLogEntries, clearAiLog } from '../../src/ai/aiLog';
 import type { AiChatOptions } from '../../src/ai/sse';
 import type { ChatMessage } from '../../src/ai/types';
@@ -116,4 +117,38 @@ test('Wrap up recalculates the output cap for its new prompt', async () => {
   expect(calls[2].opts.maxTokens).toBe(65536);
   btn('Cancel')!.click();
   await p;
+});
+
+// Live 2026-12-05: a request thought for 23,348 tokens and ended without an answer; the error lost the whole request
+test('a request that ends with thinking only is wrapped up once, automatically, thinking low', async () => {
+  const { b, calls } = fakeBackend({ model: 'wrap-no-answer', serverKind: 'vllm' });
+  const { s, p } = await start(b);
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  calls[0].opts.onDelta!('reasoning', 'Let me draft the whole program first...');
+  calls[0].reject(new Error(AI_EMPTY_ANSWER));
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(text()).toContain(NO_ANSWER_LABEL);
+  expect(calls[1].level).toBe('low');
+  expect(calls[1].msgs.at(-1)).toEqual({ role: 'user', content: WRAP_UP_NOW });
+  expect(aiLogEntries()[1]).toMatchObject({ status: 'error', errorKind: 'empty_answer' });
+  calls[1].resolve(OPS);
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  expect(aiLogEntries()[0]).toMatchObject({ status: 'ok', mode: 'wrapup' });
+  btn('OK')!.click();
+  await p;
+  expect(s.project.forms[0].controls[0].props.Caption).toBe('Go');
+});
+
+test('a wrap-up that also ends with thinking only shows the error', async () => {
+  const { b, calls } = fakeBackend({ model: 'wrap-no-answer-twice', serverKind: 'vllm' });
+  const { s, p } = await start(b);
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  calls[0].reject(new Error(AI_EMPTY_ANSWER));
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  calls[1].reject(new Error(AI_EMPTY_ANSWER));
+  await vi.waitFor(() => expect(text()).toContain(AI_EMPTY_ANSWER));
+  expect(calls).toHaveLength(2);
+  btn('OK')!.click();
+  await p;
+  expect(s.project.forms[0].controls[0].props.Caption).toBe('Command1');
 });

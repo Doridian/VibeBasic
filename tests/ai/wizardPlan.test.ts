@@ -3,7 +3,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { askAi } from '../../src/ai/askDialog';
 import { type Trial, runAndFix, runPlanTests, TEST_IS_WRONG, type TestRun } from '../../src/ai/runAndFix';
 import { loadAiSettings } from '../../src/ai/settings';
-import { parsePlan, shows, withPlan, type PlanTest, type WizardPlan } from '../../src/ai/wizardPlan';
+import { buildPlanRequest, parsePlan, shows, withPlan, type PlanTest, type WizardPlan } from '../../src/ai/wizardPlan';
+import { GAME_NOTES } from '../../src/ai/context';
 import type { Backend } from '../../src/backend/backend';
 import { IdeState } from '../../src/ide/ideState';
 import { newControl, newForm, newProject } from '../../src/model/controls';
@@ -46,6 +47,20 @@ test('withPlan puts the controls, behaviour and test cases into the build reques
   expect(text).toContain('- txtBill (TextBox): bill');
   expect(text).toContain('- two people: txtBill = "100", txtPeople = "2", click cmdCalc; then lblEach shows "57.50".');
   expect(text).toContain('- empty bill: txtBill = "", click cmdCalc; then a MsgBox containing "bill".');
+  expect(text).not.toContain('GameView notes');
+});
+
+// Live 2026-12-05: "a 2D sidescroller with the VibeBasic game engine" was planned on a PictureBox, and the build keeps the plan
+test('the planner is told that a game gets a GameView', () => {
+  const system = buildPlanRequest('Make a 2D sidescroller.')[0].content;
+  expect(system).toContain('type "GameView", named Game1');
+});
+
+test('a plan with a GameView brings the GameView notes into the build request', () => {
+  const plan = parsePlan(JSON.stringify({ ...PLAN, controls: [...PLAN.controls, { name: 'Game1', type: 'GameView', purpose: 'the game' }] })).plan!;
+  const text = withPlan('Make a game.', plan);
+  expect(text).toContain('- Game1 (GameView): the game');
+  expect(text).toContain(`GameView notes:\n${GAME_NOTES.trim()}`);
 });
 
 test('shows: text contained, or the same number', () => {

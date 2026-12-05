@@ -125,3 +125,40 @@ test('the penalty only on a known server kind, and dropped when the server rejec
   btn('Cancel')!.click();
   await r.p;
 });
+
+// Live 2026-12-05: the first form request looped on its first op 3 times in 3 with the picture and the structured output
+test('after a loop with the picture and the structured output, later requests to that model go without both', async () => {
+  vi.spyOn(formPictures, 'render').mockResolvedValue('data:image/png;base64,AAAA');
+  const prone = fakeBackend({ model: 'loop-prone', serverKind: 'vllm', formPicture: 'auto', vision: true });
+  const a = await start(prone.b);
+  await vi.waitFor(() => expect(prone.calls).toHaveLength(1));
+  loop(prone.calls[0]);
+  await vi.waitFor(() => expect(prone.calls).toHaveLength(2));
+  prone.calls[1].resolve(OPS);
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  btn('Cancel')!.click();
+  await a.p;
+
+  const again = await start(prone.b);
+  await vi.waitFor(() => expect(prone.calls).toHaveLength(3));
+  expect(hasPicture(prone.calls[2].msgs)).toBe(false);
+  expect(prone.calls[2].opts.structuredOutputs).toBeUndefined();
+  // a first request, not a retry: no nudge and no penalty
+  expect(prone.calls[2].msgs.at(-1)!.content).not.toBe(LOOP_NUDGE);
+  expect(prone.calls[2].opts.presencePenalty).toBeUndefined();
+  prone.calls[2].resolve(OPS);
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  btn('Cancel')!.click();
+  await again.p;
+
+  // another model on the same server still gets both
+  const other = fakeBackend({ model: 'loop-free', serverKind: 'vllm', formPicture: 'auto', vision: true });
+  const c = await start(other.b);
+  await vi.waitFor(() => expect(other.calls).toHaveLength(1));
+  expect(hasPicture(other.calls[0].msgs)).toBe(true);
+  expect(other.calls[0].opts.structuredOutputs).toBeDefined();
+  other.calls[0].resolve(OPS);
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  btn('Cancel')!.click();
+  await c.p;
+});

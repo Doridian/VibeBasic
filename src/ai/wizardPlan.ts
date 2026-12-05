@@ -3,6 +3,7 @@
 // the build request (the controls keep the planned names), and the test cases are run once the form is made (runAndFix):
 // values typed in, buttons clicked, then what a Label or TextBox shows, or that a MsgBox came up, is compared.
 import { stripThinking } from './clean';
+import { GAME_NOTES } from './context';
 import type { TextMessage } from './types';
 
 /** One step of a test: text (or a value) set into a control, or a click on it. */
@@ -30,6 +31,7 @@ const PLAN_SYSTEM = `You plan a small VB6 program before it is built by another 
 Rules:
 - Name every control with its VB6 prefix and purpose (txt, lbl, cmd, chk, opt, lst, cbo, fra, tmr, mnu). The names are final: the build uses them.
 - Plan only controls on the startup form Form1. Include the Labels that show results.
+- A game or an animation (also "the VibeBasic game engine") gets one GameView, type "GameView", named Game1: VibeBasic's 2D game control, with sprites in pixels and a Tick event. Never a PictureBox, Timer or Shapes for the game itself.
 - "behaviour": one line per event procedure that does work, saying exactly what it computes or changes and how the result is formatted.
 - "tests": 3 to ${MAX_PLAN_TESTS} cases a user would try, starting from a freshly started program. Include at least one with empty or wrong input.
   - "set" puts text into a TextBox or ComboBox, "1" or "0" into a CheckBox, any value selects an OptionButton. "click" clicks a CommandButton, CheckBox or OptionButton.
@@ -117,6 +119,8 @@ export function withPlan(wizardPrompt: string, plan: WizardPlan): string {
     ...(plan.behaviour.length ? ['Behaviour:', ...plan.behaviour.map(b => `- ${b}`)] : []),
     ...(plan.tests.length ? ['The finished program will be tested like this, from a fresh start each time:',
       ...plan.tests.map(t => `- ${t.name}: ${stepsText(t)}; then ${expectText(t)}.`)] : []),
+    // the project context carries these only once a form has a GameView: the build that adds it needs them now
+    ...(plan.controls.some(c => c.type.trim().toLowerCase() === 'gameview') ? ['', 'GameView notes:', GAME_NOTES.trim()] : []),
   ];
   return lines.join('\n');
 }
