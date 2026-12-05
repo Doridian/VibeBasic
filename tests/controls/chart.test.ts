@@ -134,3 +134,20 @@ describe('MSChart drawing', () => {
     expect(d.inputEl!.style.pointerEvents).toBe('none');
   });
 });
+
+test.each([{ chartType: 1, mark: '.ch-bar' }, { chartType: 14, mark: '.ch-slice' }])('selecting $mark updates the existing SVG mark', ({ chartType, mark }) => {
+  const v = view(mk({ chartType }));
+  const chart = v.el.querySelector('svg')!;
+  const [first, second] = chart.querySelectorAll(mark);
+  const click = (target: Element) => target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  click(first);
+  expect(v.el.querySelector('svg')).toBe(chart);
+  expect(first.classList.contains('ch-sel')).toBe(true);
+  click(second);
+  expect(v.el.querySelector('svg')).toBe(chart);
+  expect(first.classList.contains('ch-sel')).toBe(false);
+  expect(second.classList.contains('ch-sel')).toBe(true);
+  v.update({ TitleText: 'Updated' });
+  expect(v.el.querySelector('svg')).not.toBe(chart);
+  expect(v.el.querySelectorAll(mark)[1].classList.contains('ch-sel')).toBe(true);
+});

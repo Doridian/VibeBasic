@@ -234,18 +234,22 @@ function controlNamed(form: Project['forms'][number], name: string): ControlDef 
   const same = form.controls.filter(c => c.name.toLowerCase() === m[1].toLowerCase());
   return m[2] !== undefined ? same.find(c => c.index === Number(m[2])) : same.find(c => c.index === null || c.index === undefined) ?? same[0];
 }
-/** What a control shows: a Label's Caption, a TextBox's Text, a ListBox's items (one per line). */
-async function shownBy(t: TryRun, formName: string, c: ControlDef): Promise<string> {
-  const at = `${formName}.${ref(c)}`;
-  const ask = async (e: string) => (await t.session.immediate(`? ${e}`)).replace(/\r?\n$/, '');
+/** Match what the control displays and keep only a short preview for failed checks. */
+async function checkShown(t: TryRun, formName: string, c: ControlDef, expected: string, exact?: boolean): Promise<{ matches: boolean; preview: string }> {
   if (c.type === 'ListBox') {
-    const n = Math.min(50, Number(await ask(`${at}.ListCount`)) || 0);
-    const items: string[] = [];
-    for (let i = 0; i < n; i++) items.push(await ask(`${at}.List(${i})`));
-    return items.join('\n');
+    const list = t.box.querySelector<HTMLSelectElement>(`[data-control-id="${c.id}"] select.vb-listbox`);
+    let preview = '';
+    for (const item of list?.options ?? []) {
+      const text = item.textContent ?? '';
+      if (shows(text, expected, exact)) return { matches: true, preview: '' };
+      if (preview.length < 200) preview = (preview + (preview ? '\n' : '') + text).slice(0, 200);
+    }
+    return { matches: false, preview };
   }
+  const at = `${formName}.${ref(c)}`;
   const prop = /^(TextBox|ComboBox|RichTextBox|MaskEdBox)$/.test(c.type) ? 'Text' : /^(Label|Frame|CommandButton|CheckBox|OptionButton)$/.test(c.type) ? 'Caption' : '';
-  return ask(prop ? `${at}.${prop}` : at);
+  const text = (await t.session.immediate(`? ${prop ? `${at}.${prop}` : at}`)).replace(/\r?\n$/, '');
+  return { matches: shows(text, expected, exact), preview: text.slice(0, 200) };
 }
 
 /** Runs each test case in a fresh hidden run of `project`; stops at the first that fails or stops on an error. */
@@ -299,10 +303,10 @@ export async function runPlanTests(project: Project, base: Backend, doc: Documen
           continue;
         }
         const c = controlNamed(form, e.control)!;
-        let actual: string;
-        try { actual = gone || t.ended() ? '' : await shownBy(t, form.name, c); } catch { actual = ''; }
         if (gone || t.ended()) { misses.push('the program ended before it could be checked'); break; }
-        if (!shows(actual, e.shows)) misses.push(`${e.control} shows ${JSON.stringify(actual.slice(0, 200))}`);
+        let check = { matches: false, preview: '' };
+        try { check = await checkShown(t, form.name, c, e.shows, e.exact); } catch { /* the control is gone */ }
+        if (!check.matches) misses.push(`${e.control} shows ${JSON.stringify(check.preview)}`);
       }
       const late = stopped('while its result was read');
       if (late) return late;
@@ -433,7 +437,8 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
         if (r.kind === 'error') t = { kind: 'error', fix: r.fix, where: r.where };
         else { failed = r; note(`Test "${r.test.name}" failed: expected ${expectText(r.test)}; ${r.got}.`); }
       }
-      const impossible = failed ? contradiction(failed.test) : null;
+      const form = project.forms.find(f => f.name.toLowerCase() === project.startupForm.toLowerCase()) ?? project.forms[0];
+      const impossible = failed ? contradiction(failed.test, name => !!form && controlNamed(form, name)?.type === 'ListBox') : null;
       if (failed && impossible) {
         // a test no program can pass: left out without asking the AI
         const test = failed.test;
@@ -451,7 +456,6 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
       let first: ChatMessage[] | null, item: ReturnType<typeof itemOf>, line: number, waitLabel: string;
       if (failed) {
         const test = failed.test;
-        const form = project.forms.find(f => f.name.toLowerCase() === project.startupForm.toLowerCase()) ?? project.forms[0];
         item = form;
         const clicked = [...test.steps].reverse().find(s => 'click' in s);
         const proc = clicked && 'click' in clicked ? new RegExp(`^\\s*(?:Private |Public )?Sub\\s+${clicked.click.replace(/\(.*$/, '')}_Click\\b`, 'im') : null;
