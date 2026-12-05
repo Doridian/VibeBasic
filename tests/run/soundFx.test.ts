@@ -99,6 +99,24 @@ describe('SoundFX control', () => {
     expect(t.played.map(p => p.stopped)).toEqual([true, false, false]);
   });
 
+  test('PlayNotes plays music as "music", one song at a time; music works in Sounds and Play too', () => {
+    const t = control({ Sounds: ['theme|notes:T120 L8 CEGE'] });
+    t.call('PlayNotes', 'T120 C', 50, true);
+    expect(t.played[0].o).toEqual({ volume: 0.5, pan: 0, loop: true });
+    expect(t.played[0].samples).toBe(samplesOf('notes:T120 C'));
+    expect(t.call('IsPlaying', 'music')).toBe(true);
+    t.call('PlayNotes', 'notes:T120 D');   // the prefix may be given; the first song stops
+    expect([t.played[0].stopped, t.played[1].o.loop]).toEqual([true, false]);
+    t.call('Stop', 'music');
+    expect(t.call('IsPlaying')).toBe(false);
+    t.call('PlayLoop', 'theme');
+    expect(t.played[2].samples).toBe(samplesOf('notes:T120 L8 CEGE'));
+    t.call('PlayNotes', 'C');
+    t.played[3].end();
+    expect(t.raised).toEqual([['Done', ['music']]]);
+    expect(vbError(() => t.call('PlayNotes', 'C H')).description).toMatch(/Unknown note command "H"/);
+  });
+
   test('Define adds or changes a named sound and checks its recipe at once', () => {
     const t = control({ Sounds: ['zap|laser'] });
     expect(t.call('Define', 'zap', 'laser:slide=-24')).toBe(Empty);

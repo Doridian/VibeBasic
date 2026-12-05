@@ -113,8 +113,9 @@ Sfx1.SaveWav "boom", App.Path & "\boom.wav"
 
 ### Task 6: Music (phase 2)
 **Files:** `src/audio/notes.ts`, `PlayNotes` on the control.
-- [ ] A small note language: `T` tempo, `O` octave, `<` `>`, `L` length, notes `A-G` with `#`/`-` and length, `R` rest, `V` volume, `W` wave. Same strict parser with good errors.
-- [ ] Presets `win` and `lose` may use it internally.
+- [x] A small note language: `T` tempo, `O` octave, `<` `>`, `L` length, notes `A-G` with `#`/`-` and length, `R` rest, `V` volume, `W` wave. Same strict parser with good errors.
+- [ ] Presets `win` and `lose` may use it internally. (Left as they are: their `steps` jingles already work, and changing them would change how existing programs sound.)
+- [x] Music works wherever a recipe does (`notes:...` in Sounds, Play, PlayLoop, Define, SaveWav), the AI notes teach it, the answer checks catch wrong notes, and the sound designer shows and plays it.
 
 ### Task 7: Docs and examples
 - [x] README: SoundFX in the Controls list and the AI section; a screenshot of the sound designer.

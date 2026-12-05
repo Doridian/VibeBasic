@@ -1205,6 +1205,7 @@ export const CONTROL_TYPES: Record<ControlType, ControlTypeDef> = {
     events: [ev('Done', 'ByVal Name As String')],
     methods: [
       { name: 'Play', params: 'Sound As String, [Volume], [Pan]' }, { name: 'PlayLoop', params: 'Sound As String, [Volume]' },
+      { name: 'PlayNotes', params: 'Notes As String, [Volume], [Loop]' },
       { name: 'Stop', params: '[Sound]' }, { name: 'IsPlaying', params: '[Sound]' },
       { name: 'Define', params: 'Name As String, Recipe As String' }, { name: 'SaveWav', params: 'Sound As String, Path As String' },
     ],

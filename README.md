@@ -33,7 +33,7 @@ Like the project? All support helps. Thank you in advance!
   - Databases: Data, ADO Data, DataGrid, DataList and DataCombo, on SQLite files.
   - Sheridan 3D controls and Microsoft Agent, with characters of its own.
   - **GameView**, VibeBasic's own control for 2D games: sprites that move, collide and animate, keyboard and mouse, and a camera. Sprites can be shapes, text or emoji, so no picture files are needed.
-  - **SoundFX**, VibeBasic's own sound effects: `Sfx1.Play "coin"` plays a sound made on the spot from a short recipe such as `laser:slide=-24`, so no sound files are needed. 19 presets (coin, jump, laser, explosion, powerup and more), and a sound designer with sliders, a waveform and Export WAV.
+  - **SoundFX**, VibeBasic's own sound effects: `Sfx1.Play "coin"` plays a sound made on the spot from a short recipe such as `laser:slide=-24`, so no sound files are needed. 19 presets (coin, jump, laser, explosion, powerup and more), music from notes (`Sfx1.PlayNotes "T140 L8 CEG>C"`), and a sound designer with sliders, a waveform and Export WAV.
 - **AI assistant:** works with any OpenAI-compatible server: local ones such as Ollama, LM Studio or vLLM, or cloud services such as DeepSeek, OpenRouter or OpenAI:
   - **AI Wizard** builds a whole program from your description.
   - **Ask AI** (Ctrl+I) writes code or lays out controls, and suggests a fix when the program stops on an error.

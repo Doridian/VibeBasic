@@ -1,6 +1,6 @@
 // Dev page: a small game written for GameView, run by the real run session in this page (InlineFormHost: the form is drawn here, not in
 // a window of its own). Open http://localhost:1420/dev/game.html while `npm run dev` is running. Arrow keys move, a click drops a star.
-// Sfx1, a SoundFX, plays the sounds: a blip for each rock dodged, a coin for a star, an explosion at the end.
+// Sfx1, a SoundFX, plays a start jingle and the sounds: a blip for each rock dodged, a coin for a star, an explosion at the end.
 import { VBRuntimeError } from '../lang/errors';
 import { newControl, newForm, newProject } from '../model/controls';
 import { InlineFormHost } from '../run/inlineFormHost';
@@ -17,6 +17,7 @@ Private Sub Form_Load()
     Set Player = Game1.AddSprite("player", "🚀", 320, 430)
     Player.Angle = -45
     Game1.AddSprite "ground", "rect:640x16:#335533", 320, 472
+    Sfx1.PlayNotes "T180 L16 O5 CEG>C8", 60   ' a start jingle
 End Sub
 
 Private Sub Game1_Tick(ByVal DeltaTime As Single)
@@ -47,6 +48,10 @@ Private Sub Game1_Collision(ByVal A As Object, ByVal B As Object)
         Over = True: Player.Text = "💥": Player.Angle = 0
         Sfx1.Play "boom"
     End If
+End Sub
+
+Private Sub Sfx1_Done(ByVal Name As String)
+    Debug.Print "done: " & Name
 End Sub
 
 Private Sub Game1_MouseDown(Button As Integer, Shift As Integer, X As Single, Y As Single)

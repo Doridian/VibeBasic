@@ -121,6 +121,21 @@ test('Describe with AI: a small low-thinking request, a repair round, and ideas 
   expect(apply).toHaveBeenCalledWith(['door|explosion:pitch=0.5', 'door2|hit']);
 });
 
+test('a music line: notes only (no preset or sliders), checked, and kept by OK', async () => {
+  expect(listProblem([{ name: 'theme', recipe: 'notes:T120 CDE' }])).toBeNull();
+  expect(listProblem([{ name: 'theme', recipe: 'notes:T120 CHE' }])).toMatch(/^theme: Unknown note command "H"/);
+  const { e, apply } = env(['theme|notes:T120 L8 CEGE']);
+  const done = editSounds(e);
+  expect([input('Pitch').disabled, input('Preset').disabled, input('Recipe').disabled, button('Play')[0].disabled]).toEqual([true, true, false, false]);
+  expect(document.querySelector('.sd98-message')!.textContent).toMatch(/^Music/);
+  typeIn(input('Recipe'), 'notes:T120 CXE');
+  expect(document.querySelector('.sd98-message')!.textContent).toMatch(/"X"/);
+  typeIn(input('Recipe'), 'notes:T140 CEG');
+  button('OK')[0].click();
+  await done;
+  expect(apply).toHaveBeenCalledWith(['theme|notes:T140 CEG']);
+});
+
 test('Describe with AI without a model says where to set it up', async () => {
   const aiChat = vi.fn();
   const { e } = env([], { aiChat, loadSettings: async () => null });

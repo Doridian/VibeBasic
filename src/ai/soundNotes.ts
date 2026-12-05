@@ -19,6 +19,10 @@ export const SOUND_NOTES = (
   + ` Settings: ${settings}.`
   + ' Change only one or two settings of the closest preset; pitch above 1 is higher and smaller, below 1 deeper and bigger. Times are seconds.'
   + ' Play a sound in the event where the thing happens (a Collision, a button Click, a point scored), not in a loop every Tick; keep effects short (under a second).'
+  + ' Music: Sfx1.PlayNotes "T140 O4 L8 CDEC EFG4", 60, True plays notes (volume, loop) as the sound "music" (Sfx1.Stop "music");'
+  + ' a Sounds line or Play can hold music too: "theme|notes:T120 L8 CEGE". Notes A-G with # or - and a length (C4 quarter, C8 eighth, C. dotted), R rest,'
+  + ' T tempo 32-255, O octave 0-7, < > octave down/up, L default length 1-64, V volume 0-100, W wave (Wsine, Wtriangle), MS staccato, ML legato.'
+  + ' Keep background music quiet (volume 30-50) and short loops; a jingle for win or game over is 1 to 3 seconds.'
   + ' A wrong preset or setting name is run-time error 5 that names the right one.'
 ).trim();
 

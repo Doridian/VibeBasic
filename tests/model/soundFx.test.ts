@@ -15,7 +15,7 @@ test('SoundFX is an invisible control of VBSOUND.OCX with its defaults', () => {
   expect(getPropDef('SoundFX', 'Mute')?.default).toBe(false);
   expect(getPropDef('SoundFX', 'MaxVoices')?.default).toBe(8);
   expect(getPropDef('SoundFX', 'Width')).toBeUndefined();
-  expect(t.methods.map(m => m.name)).toEqual(['Play', 'PlayLoop', 'Stop', 'IsPlaying', 'Define', 'SaveWav']);
+  expect(t.methods.map(m => m.name)).toEqual(['Play', 'PlayLoop', 'PlayNotes', 'Stop', 'IsPlaying', 'Define', 'SaveWav']);
   expect(describeProperty('Sounds')).toMatch(/name\|recipe/);
   expect(TOOLBOX_ICONS.SoundFX).toMatch(/^<svg/);
 });

@@ -9,6 +9,8 @@ import { SilentOut, WebAudioOut, type AudioOut, type Voice } from '../audio/outp
 import {
   KEYS, mutateSpec, parseRecipe, presetSpec, PRESET_NAMES, PRESETS, randomRecipe, recipePreset, specRecipe, WAVES, type SoundSpec, type Wave,
 } from '../audio/recipe';
+import { isNotes } from '../audio/notes';
+import { checkSound, renderSound } from '../audio/sound';
 import { renderSpec, SAMPLE_RATE } from '../audio/synth';
 import { encodeWav } from '../audio/wav';
 import { loadAiSettings } from '../ai/settings';
@@ -66,8 +68,8 @@ export function listProblem(items: readonly Item[]): string | null {
     if (/[|:]/.test(n)) return `The name "${n}" cannot contain | or :.`;
     if (seen.has(n.toLowerCase())) return `There are two sounds named "${n}".`;
     seen.add(n.toLowerCase());
-    const r = parseRecipe(it.recipe);
-    if (!r.spec) return `${n}: ${r.errors[0]}`;
+    const r = checkSound(it.recipe);
+    if (!r.ok) return `${n}: ${r.errors[0]}`;
   }
   return null;
 }
@@ -207,10 +209,19 @@ export async function editSounds(env: CustomEditorEnv): Promise<void> {
   const show = (keepText = false) => {
     renderList();
     const it = current();
-    for (const el of [name, preset, wave, recipe, play, randomize, mutate, exportWav, remove, ...sliders.map(s => s.input)]) (el as HTMLInputElement).disabled = !it;
+    const music = !!it && isNotes(it.recipe);
+    for (const el of [name, recipe, play, exportWav, remove]) (el as HTMLInputElement).disabled = !it;
+    for (const el of [preset, wave, randomize, mutate, ...sliders.map(s => s.input)]) (el as HTMLInputElement).disabled = !it || music;   // music: notes only
     if (!it) { name.value = ''; recipe.value = ''; message.textContent = 'Add a sound to start.'; drawWave(canvas, null); return; }
     name.value = it.name;
     if (!keepText) recipe.value = it.recipe;
+    if (music) {
+      const c = checkSound(it.recipe);
+      message.textContent = c.ok ? (c.warnings.join(' ') || 'Music: edit the notes in the recipe box.') : c.errors[0];
+      message.classList.toggle('sd98-error', !c.ok);
+      drawWave(canvas, c.ok ? renderSound(it.recipe, 8000).samples : null);
+      return;
+    }
     const r = parseRecipe(it.recipe);
     message.textContent = r.spec ? r.warnings.join(' ') : r.errors[0];
     message.classList.toggle('sd98-error', !r.spec);
@@ -233,8 +244,9 @@ export async function editSounds(env: CustomEditorEnv): Promise<void> {
     show();
   };
   const playCurrent = () => {
-    const spec = specOf();
-    if (spec) preview.play(renderSpec(spec, SAMPLE_RATE));
+    const it = current();
+    const s = it ? renderSound(it.recipe, SAMPLE_RATE).samples : null;
+    if (s) preview.play(s);
   };
 
   list.addEventListener('keydown', e => {
@@ -266,12 +278,13 @@ export async function editSounds(env: CustomEditorEnv): Promise<void> {
   randomize.addEventListener('click', () => { const it = current(); if (it) { it.recipe = randomRecipe(); show(); playCurrent(); } });
   mutate.addEventListener('click', () => { const s = specOf(); if (s) { setSpec(mutateSpec(s)); playCurrent(); } });
   exportWav.addEventListener('click', () => { void (async () => {
-    const it = current(), spec = specOf();
-    if (!it || !spec) return;
+    const it = current();
+    const samples = it ? renderSound(it.recipe).samples : null;
+    if (!it || !samples) return;
     try {
       const path = await backend.showSaveDialog([{ name: 'WAV sound', extensions: ['wav'] }], 'Export WAV', '', `${it.name || 'sound'}.wav`);
       if (!path) return;
-      await writeFile(backend, path, encodeWav(renderSpec(spec)));
+      await writeFile(backend, path, encodeWav(samples));
       message.textContent = `Saved ${path}.`;
     } catch (e) { message.textContent = `Could not save the file: ${e instanceof Error ? e.message : String(e)}`; }
   })(); });
@@ -280,7 +293,7 @@ export async function editSounds(env: CustomEditorEnv): Promise<void> {
     ideas.replaceChildren(...found.map(idea => {
       const playIdea = h('button', { type: 'button' }, 'Play');
       const use = h('button', { type: 'button', title: 'Add it to the list' }, 'Use');
-      playIdea.addEventListener('click', () => { const s = parseRecipe(idea.recipe).spec; if (s) preview.play(renderSpec(s)); });
+      playIdea.addEventListener('click', () => { const s = renderSound(idea.recipe).samples; if (s) preview.play(s); });
       use.addEventListener('click', () => {
         items.splice(sel + 1, 0, { name: freeName(items, idea.name), recipe: idea.recipe });
         sel++;

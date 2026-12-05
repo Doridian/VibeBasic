@@ -101,6 +101,14 @@ test('sound checks: bad Sounds lines, unknown names and wrong recipes, with the 
     'Sfx1.PlayLoop "alarm:repeet=2": Unknown sound setting "repeet". Did you mean "repeat"?',
     'Sfx1.IsPlaying "lazer": there is no sound "lazer" in Sfx1.Sounds and it is not a preset. Did you mean "laser"?',
   ]);
+  // music: in Sounds, Play and PlayNotes
+  const music = formWithSound(['theme|notes:T120 CDE', 'bad|notes:T120 CXE']).f;
+  expect(soundProblems(music, 'Sfx1.PlayLoop "theme"\nSfx1.PlayNotes "T140 L8 CEG", 40, True\nSfx1.PlayNotes("O4 CHE")\nSfx1.Play "notes:Wsin C"')).toEqual([
+    'Sfx1.Sounds line "bad|notes:T120 CXE": Unknown note command "X" at position 7. Use notes A to G, R (rest), T (tempo), O (octave), < >, L (length), V (volume), W (wave), N (note number), MS/MN/ML.',
+    'Sfx1.PlayNotes "O4 CHE": Unknown note command "H" at position 5. Use notes A to G, R (rest), T (tempo), O (octave), < >, L (length), V (volume), W (wave), N (note number), MS/MN/ML.',
+    'Sfx1.Play "notes:Wsin C": Unknown wave "sin" after W. Did you mean "sine"? Waves: square, saw, triangle, sine, noise.',
+  ]);
+  expect(SOUND_NOTES).toContain('PlayNotes');
   expect(soundProblems(newProject().forms[0], 'Sfx1.Play "nothing"')).toEqual([]);   // no SoundFX: other checks report it
   // Define in the rest of the module counts (a code-mode answer with one procedure)
   expect(soundProblems(f, 'Sfx1.Play "zap2"', 'Sfx1.Define "zap2", "laser"\nSfx1.Play "zap2"').filter(p => p.includes('zap2'))).toEqual([]);

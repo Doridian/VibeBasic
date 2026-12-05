@@ -109,6 +109,7 @@ GameView.Start: Starts the game (Tick events, movement and collisions).
 GameView.Stop: Stops the game.
 SoundFX.Play: Plays a sound: a name from Sounds or a recipe such as "coin" or "laser:pitch=1.5".
 SoundFX.PlayLoop: Plays a sound over and over until Stop is called with its name.
+SoundFX.PlayNotes: Plays music written as notes, such as "T140 L8 CDEC"; Loop True repeats it until Stop "music".
 SoundFX.Stop: Stops a sound by its name or recipe, or every sound without one.
 SoundFX.IsPlaying: Returns whether this sound (or any sound without one) is playing.
 SoundFX.Define: Adds or changes a named sound: Define "boom", "explosion:length=1".
