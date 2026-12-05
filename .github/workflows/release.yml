@@ -1,5 +1,6 @@
-# Release builds for a version tag (v1.2.3): the Windows installer and portable exe and the Linux .deb and AppImage,
-# uploaded to the GitHub release of the tag.
+# Backup release builds for a version tag (v1.2.3), run by hand: the Windows installer and portable exe and the Linux
+# .deb and AppImage, uploaded to the GitHub release of the tag. Releases are normally built without GitHub, by
+# scripts/release-local.mjs (Windows on a PC, Linux in Docker on a Linux machine); a tag push starts nothing here.
 #
 # macOS is not built here: it is built and signed on a Mac with scripts/release-macos.sh, which uploads its zip to the
 # same release. Existing release notes are kept; files of the same name are replaced, other files (the macOS zip) stay.
@@ -7,8 +8,6 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -26,7 +25,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: ${{ inputs.tag }}
 
 jobs:
   build:

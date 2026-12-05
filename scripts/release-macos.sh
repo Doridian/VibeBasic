@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Builds the macOS download of a release on this Mac and uploads it to the GitHub release of its tag. The Release
-# workflow builds Windows and Linux only.
+# Builds the macOS download of a release on this Mac and uploads it to the GitHub release of its tag.
+# scripts/release-local.mjs builds Windows and Linux.
 #
 #   git checkout v1.2.3 && npm ci && scripts/release-macos.sh
 #
 # Run it from a clean checkout of the version tag. It runs the tests, builds VibeBasic.app with scripts/build-app.sh
 # (signed with APPLE_SIGNING_IDENTITY from .env.local when it is set, otherwise ad hoc), zips it as
 # VibeBasic-<version>-macos-arm64.zip (x64 on an Intel Mac) and uploads it with gh, replacing a zip of the same name. The release must exist:
-# pushing the tag makes the Release workflow create it, so wait for that run, or pass --create to make the release
+# npm run release:local creates it, so run that first, or pass --create to make the release
 # here with the tag's CHANGELOG section as its notes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,7 +34,7 @@ if ! gh release view "$tag" >/dev/null 2>&1; then
     [[ -s /tmp/vibebasic-notes.md ]] || echo "See [CHANGELOG.md](CHANGELOG.md)." > /tmp/vibebasic-notes.md
     gh release create "$tag" --verify-tag --title "VibeBasic $v" --notes-file /tmp/vibebasic-notes.md
   else
-    echo "There is no GitHub release $tag yet. Wait for the Release workflow, or pass --create." >&2
+    echo "There is no GitHub release $tag yet. Run npm run release:local first, or pass --create." >&2
     exit 1
   fi
 fi
