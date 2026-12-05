@@ -82,11 +82,11 @@ npm test               # run the tests
 npm run ci             # run CI locally: type check, tests, frontend build, Rust tests
 ```
 
-On Windows and Linux, build with `npx tauri build --bundles nsis` or `npx tauri build --bundles deb,appimage` (tauri.conf.json lists only the macOS bundle). The release files are built by GitHub Actions (`.github/workflows/release.yml`) for each version tag; CI (`ci.yml`) runs the type check and the tests on all three systems for every push, but `main` does not require it: run `npm run ci` (`scripts/ci.mjs`, the same steps) locally before pushing to `main`.
+On Windows and Linux, build with `npx tauri build --bundles nsis` or `npx tauri build --bundles deb,appimage` (tauri.conf.json lists only the macOS bundle). The Windows and Linux release files are built by GitHub Actions (`.github/workflows/release.yml`) for each version tag, and the macOS file on a Mac with `scripts/release-macos.sh`; CI (`ci.yml`) runs the type check and the tests on all three systems for every push, but `main` does not require it: run `npm run ci` (`scripts/ci.mjs`, the same steps) locally before pushing to `main`.
 
-GitHub is the source of truth: `main` holds the current source, and version tags identify released source. Publish a release by pushing its version tag after the version files and changelog are committed to `main`. GitHub Actions runs the tests and builds every download from that tag; reruns replace all release assets with those builds. Local builds are for development and testing.
+GitHub is the source of truth: `main` holds the current source, and version tags identify released source. Publish a release by pushing its version tag after the version files and changelog are committed to `main`. GitHub Actions runs the tests and builds the Windows and Linux downloads from that tag; reruns replace those files. Then build the macOS download on a Mac from the same tag: `git checkout vX.Y.Z && npm ci && scripts/release-macos.sh` runs the tests, builds and signs the app (see Code signing below) and uploads its zip to the release. Other local builds are for development and testing.
 
-To retry a release after a runner or package-mirror failure, run the Release workflow manually with the existing tag. Choose `linux` to rebuild only the Linux downloads, or `all` for every platform. Both the source and release notes are read from that tag; existing downloads for other platforms are kept.
+To retry a release after a runner or package-mirror failure, run the Release workflow manually with the existing tag. Choose `linux` to rebuild only the Linux downloads, or `all` for every platform. Both the source and release notes are read from that tag; existing downloads for other platforms are kept. To rebuild the macOS download, run `scripts/release-macos.sh` again on the Mac.
 
 ### Code signing (macOS)
 

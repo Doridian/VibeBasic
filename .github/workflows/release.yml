@@ -1,9 +1,9 @@
-# Release builds for a version tag (v1.2.3): the Windows installer and portable exe, the Linux .deb and AppImage, and an
-# ad hoc signed macOS zip, uploaded to the GitHub release of the tag.
+# Release builds for a version tag (v1.2.3): the Windows installer and portable exe and the Linux .deb and AppImage,
+# uploaded to the GitHub release of the tag.
 #
-# GitHub is the source of truth: every download is built and tested from the tagged commit by this workflow.
-# Existing release notes are kept, but all assets are replaced by the files from this run.
-# CI has no signing secrets: the Windows and Linux files are unsigned, the macOS app is signed ad hoc.
+# macOS is not built here: it is built and signed on a Mac with scripts/release-macos.sh, which uploads its zip to the
+# same release. Existing release notes are kept; files of the same name are replaced, other files (the macOS zip) stay.
+# CI has no signing secrets: the Windows and Linux files are unsigned.
 name: Release
 
 on:
@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         # Ubuntu 22.04 keeps the Linux packages compatible with the oldest supported glibc.
-        include: ${{ fromJSON(inputs.platform == 'linux' && '[{"os":"ubuntu-22.04","bundles":"deb,appimage"}]' || '[{"os":"windows-latest","bundles":"nsis"},{"os":"ubuntu-22.04","bundles":"deb,appimage"},{"os":"macos-latest","bundles":"app"}]') }}
+        include: ${{ fromJSON(inputs.platform == 'linux' && '[{"os":"ubuntu-22.04","bundles":"deb,appimage"}]' || '[{"os":"windows-latest","bundles":"nsis"},{"os":"ubuntu-22.04","bundles":"deb,appimage"}]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -87,7 +87,7 @@ jobs:
       - name: TypeScript tests
         run: npm test
 
-      # tauri.conf.json lists only the macOS "app" bundle (the local build); --bundles picks this platform's.
+      # tauri.conf.json lists only the macOS "app" bundle (the Mac build); --bundles picks this platform's.
       - name: Build
         run: npx tauri build --bundles ${{ matrix.bundles }}
         env:
@@ -116,12 +116,6 @@ jobs:
             Linux)
               cp "$b"/deb/*.deb "$out/VibeBasic-$v-linux-x64.deb"
               cp "$b"/appimage/*.AppImage "$out/VibeBasic-$v-linux-x64.AppImage"
-              ;;
-            macOS)
-              app="$b/macos/VibeBasic.app"
-              codesign --force --deep --sign - "$app"
-              codesign --verify --deep --strict "$app"
-              ditto -c -k --keepParent "$app" "$out/VibeBasic-$v-macos-arm64.zip"
               ;;
           esac
           ls -l "$out"
