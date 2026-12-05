@@ -178,3 +178,9 @@ test('closing image preview restores focus after a pending attachment updates th
   expect(document.activeElement).toBe(document.querySelector('.ai-reference .ai-image-open'));
   button('Cancel').click(); await p;
 });
+test('budget choices stay below the model limit and end with Max', async () => {
+  const { budgetChoices } = await import('../../src/ai/requestDialog');
+  expect(budgetChoices(32768).map(c => c.value)).toEqual(['4096', '16384', 'max']);
+  expect(budgetChoices(32768).at(-1)!.label).toBe('Max for this model (32K tokens)');
+  expect(budgetChoices(undefined).map(c => c.value)).toEqual(['4096', '16384', '32768', '65536', '131072', '262144']);
+});

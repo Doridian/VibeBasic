@@ -5,20 +5,40 @@ import { h } from '../ui98/dom';
 import { showDialog98 } from '../ui98/dialogs';
 import { isMac } from '../platform';
 import { loadReferenceImage, MAX_REFERENCES, type ReferenceImage } from './referenceImages';
+import { OUTPUT_BUDGETS, THINKING_LABELS, THINKING_LEVELS } from './settings';
+import type { Thinking } from './types';
 import './requestDialog.css';
 
 export type RequestScope = 'selection' | 'procedure' | 'file' | 'form';
 export interface AskRequest {
   prompt: string; scope: RequestScope; formPicture: string | null; references: ReferenceImage[];
   minimal: boolean; preserveLayout: boolean; explain: boolean;
+  /** Thinking level and output budget for this request only; undefined: as in Tools > Options > AI. */
+  thinking?: Thinking; maxTokens?: number;
 }
 interface RequestDialogOptions {
   itemName: string; form: FormDef | null; codeMode: boolean; selection?: string; procName?: string;
-  model?: string; vision?: boolean; detected?: Promise<{ vision?: boolean }>; formPictureDefault: boolean;
+  model?: string; vision?: boolean;
+  /** The Options settings the AI power choices start from. */
+  thinking?: Thinking; maxTokens?: number;
+  /** The model's context size in tokens (as the server reports it now, or later); the output budgets offered stay below it. */
+  contextTokens?: number | Promise<number | undefined>; detected?: Promise<{ vision?: boolean }>; formPictureDefault: boolean;
   backend: Pick<Backend, 'openFileDialog' | 'readBinaryFile'>;
   renderFormPicture(): Promise<string | null>;
 }
 export const requestDialogImages = { load: loadReferenceImage };
+
+/** The AI power chosen in the last Ask AI dialog (this session): the next one starts from it. '' is "as in Options", 'max' the model's limit. */
+export const lastPower = { thinking: '' as Thinking | '', maxTokens: '' };
+
+export const formatTokens = (n: number) => (n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : n.toLocaleString('en-US'));
+const BUDGET_HINTS: Record<number, string> = { 4096: 'short answers', 16384: 'one procedure', 65536: 'default', 262144: 'large forms' };
+/** The output budgets to offer for a model of `context` tokens: the presets below it, then the model's whole limit ('max'). */
+export function budgetChoices(context: number | undefined): { value: string; label: string }[] {
+  const presets = OUTPUT_BUDGETS.filter(n => (context ? n < context : n <= 262144))
+    .map(n => ({ value: String(n), label: `${formatTokens(n)} tokens${BUDGET_HINTS[n] ? ` (${BUDGET_HINTS[n]})` : ''}` }));
+  return context ? [...presets, { value: 'max', label: `Max for this model (${formatTokens(context)} tokens)` }] : presets;
+}
 
 export async function showRequestDialog(doc: Document, o: RequestDialogOptions): Promise<AskRequest | null> {
   const box = h('textarea', { class: 'ai-prompt', rows: 7, 'aria-label': 'What should the AI do?', 'data-autofocus': '' });
@@ -43,6 +63,36 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   preserve.input.disabled = !o.form;
   if (!o.form) preserve.el.title = 'Layout instructions apply when the code belongs to a form.';
   const explain = check('Explain the changes', false);
+  const optionsThinking = o.thinking ? THINKING_LABELS[o.thinking] : 'Options';
+  const thinking = h('select', { class: 'ai-thinking', 'aria-label': 'Thinking' },
+    h('option', { value: '' }, `As in Options (${optionsThinking})`), ...THINKING_LEVELS.map(t => h('option', { value: t }, THINKING_LABELS[t])));
+  thinking.value = lastPower.thinking;
+  const budget = h('select', { class: 'ai-budget', 'aria-label': 'Output budget' });
+  const powerNote = h('div', { class: 'ai-context-note' });
+  const limitNote = h('div', { class: 'ai-context-note ai-model-limit' });
+  let context: number | undefined = typeof o.contextTokens === 'number' ? o.contextTokens : undefined;
+  let wanted = lastPower.maxTokens;   // the budget chosen, kept while the list is rebuilt
+  /** The budget list for the model's limit as known now; `checking` while the server is still asked. */
+  const fillBudgets = (checking: boolean) => {
+    const options = o.maxTokens && context && o.maxTokens > context ? `${formatTokens(o.maxTokens)} tokens, lowered to the model's limit` : o.maxTokens ? `${formatTokens(o.maxTokens)} tokens` : 'default';
+    budget.replaceChildren(h('option', { value: '' }, `As in Options (${options})`), ...budgetChoices(context).map(c => h('option', { value: c.value }, c.label)));
+    budget.value = wanted;
+    if (budget.value !== wanted) budget.value = '';
+    limitNote.textContent = checking ? "Checking the model's limit..." : context
+      ? `${o.model || 'The model'} takes ${formatTokens(context)} tokens in all; the prompt is taken off what an answer may use.`
+      : "The server did not say the model's limit. Test Connection in Tools > Options > AI can find it.";
+  };
+  budget.addEventListener('change', () => { wanted = budget.value; });
+  fillBudgets(o.contextTokens instanceof Promise);
+  if (o.contextTokens instanceof Promise) o.contextTokens.then(n => { if (active) { context = n ?? context; fillBudgets(false); } }, () => { if (active) fillBudgets(false); });
+  const updatePower = () => {
+    const t = (thinking.value || o.thinking) as Thinking | undefined;
+    powerNote.textContent = t === 'none' || t === 'minimal' || t === 'low' ? 'Less thinking: faster and cheaper, but more mistakes on hard tasks.'
+      : t === 'high' || t === 'xhigh' ? 'More thinking: slower and uses more tokens; give it a larger output budget.'
+      : 'Thinking and the answer share the output budget. Servers that do not take a level use the nearest one.';
+  };
+  thinking.addEventListener('change', updatePower);
+  updatePower();
   const thumbnail = h('div', { class: 'ai-form-attachment' });
   const referencesEl = h('div', { class: 'ai-reference-list' });
   const status = h('div', { class: 'ai-attachment-status', role: 'status', 'aria-live': 'polite' });
@@ -68,6 +118,8 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
       h('div', { class: 'ai-attachments' }, thumbnail, referencesEl), add,
       h('div', { class: 'ai-context-note' }, 'Reference images: PNG, JPEG or WebP · up to 2 files · 5 MiB each. Click an image to enlarge.'), status),
     h('fieldset', {}, h('legend', {}, 'Instructions'), minimal.el, preserve.el, explain.el),
+    h('fieldset', { class: 'ai-power' }, h('legend', {}, 'AI power'),
+      h('label', { class: 'ai-power-row' }, 'Thinking:', thinking), h('label', { class: 'ai-power-row' }, 'Output budget:', budget), limitNote, powerNote),
     h('fieldset', {}, h('legend', {}, 'Context to send'), summary, details),
     h('div', { class: 'ai-request-model' }, h('span', { class: 'ai-model-status' }, `Model: ${o.model || 'configured AI server'}`), visionStatus));
   const showImage = (url: string, title: string) => showDialog98(doc, {
@@ -155,8 +207,11 @@ export async function showRequestDialog(doc: Document, o: RequestDialogOptions):
   }
   active = false;
   if (result !== 'ok' || !box.value.trim()) return null;
+  lastPower.thinking = thinking.value as Thinking | ''; lastPower.maxTokens = budget.value;
   return { prompt: box.value.trim(), scope: scope.value as RequestScope, formPicture: include.input.checked ? picture : null,
-    references, minimal: minimal.input.checked, preserveLayout: preserve.input.checked, explain: explain.input.checked };
+    references, minimal: minimal.input.checked, preserveLayout: preserve.input.checked, explain: explain.input.checked,
+    ...(thinking.value ? { thinking: thinking.value as Thinking } : {}),
+    ...(budget.value === 'max' && context ? { maxTokens: context } : budget.value && budget.value !== 'max' ? { maxTokens: Number(budget.value) } : {}) };
 }
 
 /** Instructions are explicit context, separate from the user's request for reliable question detection. */

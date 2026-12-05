@@ -4,7 +4,10 @@ import type { AiSettings, FormPicture, ServerKind, Thinking } from './types';
 
 export type { AiSettings, FormPicture, ServerKind, Thinking };
 
-export const THINKING_LEVELS: Thinking[] = ['server', 'low', 'medium', 'high', 'xhigh'];
+export const THINKING_LEVELS: Thinking[] = ['server', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+export const THINKING_LABELS: Record<Thinking, string> = { server: 'Server default', none: 'None (no thinking)', minimal: 'Minimal', low: 'Low (fast)', medium: 'Medium', high: 'High (thorough)', xhigh: 'Extra high (xhigh)' };
+/** Output budgets the Ask AI dialog offers besides the one in Options. */
+export const OUTPUT_BUDGETS = [4096, 16384, 32768, 65536, 131072, 262144, 524288, 1048576];
 
 export const DEFAULT_MAX_TOKENS = 65536;
 export const MAX_OUTPUT_TOKENS = 1048576;

@@ -8,11 +8,11 @@ import { h } from '../ui98/dom';
 import { addAiLogEntry, redactUrl } from './aiLog';
 import { probeVision } from './detect';
 import { nearestEffort, probeEfforts } from './effort';
-import { THINKING_LEVELS, MAX_OUTPUT_TOKENS, validMaxTokens, defaultAiSettings, loadAiSettings, updateAiSettings } from './settings';
+import { THINKING_LEVELS, THINKING_LABELS, MAX_OUTPUT_TOKENS, validMaxTokens, defaultAiSettings, loadAiSettings, updateAiSettings } from './settings';
 import type { AiModel, FormPicture, ServerKind, Thinking } from './types';
 import type { LanBackend } from './lanTypes';
 
-export const THINKING_LABELS: Record<Thinking, string> = { server: 'Server default', low: 'Low (fast)', medium: 'Medium', high: 'High (thorough)', xhigh: 'Extra high (xhigh)' };
+export { THINKING_LABELS };
 const thinkingOf = (label: string): Thinking => THINKING_LEVELS.find(t => THINKING_LABELS[t] === label) ?? 'medium';
 
 type AiBackend = Pick<Backend, 'loadSettings' | 'saveSettings' | 'aiListModels'> & Partial<Pick<Backend, 'aiChat' | 'kind' | 'aiLanNetworks' | 'aiLanScan'>>;
@@ -152,7 +152,7 @@ export function buildAiTab(backend: AiBackend, doc: Document = document) {
       field('Base URL:', baseUrl), field('Model:', model.el), field('API Key (optional):', apiKey), field('Thinking:', thinking.el),
       field('Output budget (tokens):', maxTokens), field('Send form picture:', picture.el), fast.el, h('div', { style: 'display:flex;gap:8px' }, test, search),
       h('div', {}, 'For Ollama on another PC use http://<its IP>:11434/v1'),
-      h('div', {}, 'Thinking level is sent to vLLM/Qwen servers. Use Server default for other servers.'),
+      h('div', {}, 'Thinking level is sent to vLLM/Qwen servers. Use Server default for other servers. Ask AI can change it per request.'),
       h('div', {}, 'Reasoning and the final answer share this budget. The context limit also includes input and images.'),
       h('div', {}, 'Fast follow-up rounds: the check-and-fix retry and Change... think Low.'),
       h('div', {}, 'Send form picture: Auto shows form mode a picture of the form when the model can see pictures.')),

@@ -4,6 +4,10 @@
 .ai-shortcut-hint { margin-top: 4px; color: #555; text-align: right; }
 .ai-scope-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
 .ai-scope { flex: 1; min-width: 0; }
+.ai-request fieldset.ai-power { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; }
+.ai-power-row { display: contents; white-space: nowrap; }
+.ai-power-row select { min-width: 0; }
+.ai-power .ai-context-note { grid-column: 1 / -1; margin-top: 2px; }
 .ai-request fieldset { box-sizing: border-box; width: 100%; margin: 8px 0 0; min-width: 0; padding: 8px 10px; }
 .ai-request .dlgform98-check { margin: 5px 0; }
 .ai-context-note, .ai-attachment-status { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }

@@ -206,3 +206,56 @@ test('an observed length finish wins over a later timeout and never retries', as
   click('OK'); await p;
   expect(b.aiChat).toHaveBeenCalledTimes(1);
 });
+
+test('AI power in the Ask AI dialog overrides Thinking and Output budget for that request only', async () => {
+  const { lastPower } = await import('../../src/ai/requestDialog');
+  const b = fakeBackend({ model: 'm', serverKind: 'openai', thinking: 'medium', maxTokens: 65536 }, async () => OPS);
+  const p = askAi(ide('designer'), b, { codeWindowFor: () => null });
+  await vi.waitFor(() => expect(document.querySelector('.ai-thinking')).toBeTruthy());
+  expect((document.querySelector('.ai-thinking') as HTMLSelectElement).options[0].textContent).toBe('As in Options (Medium)');
+  (document.querySelector('.ai-thinking') as HTMLSelectElement).value = 'high';
+  (document.querySelector('.ai-budget') as HTMLSelectElement).value = '131072';
+  await enterPrompt('x');
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  click('Cancel');
+  await p;
+  expect(b.aiChat.mock.calls[0][4]).toBe('high');
+  expect(opts(b, 0).maxTokens).toBe(131072);
+  // the next dialog starts from the last choice
+  expect(lastPower).toEqual({ thinking: 'high', maxTokens: '131072' });
+  lastPower.thinking = ''; lastPower.maxTokens = '';
+});
+test('AI power None sends reasoning effort none', async () => {
+  const b = fakeBackend({ model: 'm', serverKind: 'openai', thinking: 'medium' }, async () => OPS);
+  const p = askAi(ide('designer'), b, { codeWindowFor: () => null });
+  await vi.waitFor(() => expect(document.querySelector('.ai-thinking')).toBeTruthy());
+  (document.querySelector('.ai-thinking') as HTMLSelectElement).value = 'none';
+  await enterPrompt('x');
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  click('Cancel');
+  await p;
+  expect(b.aiChat.mock.calls[0][4]).toBe('none');
+  const { lastPower } = await import('../../src/ai/requestDialog');
+  lastPower.thinking = ''; lastPower.maxTokens = '';
+});
+test('the output budgets follow the limit the server reports now, and Max sends the whole limit', async () => {
+  const { lastPower } = await import('../../src/ai/requestDialog');
+  const saved: unknown[] = [];
+  const b = fakeBackend({ model: 'qwen4', serverKind: 'openai', vision: true, thinking: 'medium', maxTokens: 65536, contextTokens: 131072 }, async () => OPS);
+  (b as any).aiListModels = async () => [{ id: 'qwen4', contextTokens: 524000 }];
+  (b as any).saveSettings = async (_k: string, v: unknown) => { saved.push(v); };
+  const p = askAi(ide('designer'), b, { codeWindowFor: () => null });
+  await vi.waitFor(() => expect(document.querySelector('.ai-model-limit')?.textContent).toContain('524,000 tokens'));
+  const values = [...(document.querySelector('.ai-budget') as HTMLSelectElement).options].map(o => o.value);
+  expect(values).toEqual(['', '4096', '16384', '32768', '65536', '131072', '262144', 'max']);
+  (document.querySelector('.ai-budget') as HTMLSelectElement).value = 'max';
+  await enterPrompt('x');
+  await vi.waitFor(() => expect(text()).toContain('AI Suggestion'));
+  click('Cancel');
+  await p;
+  // capped to what the prompt leaves of the 524,000
+  expect(opts(b, 0).maxTokens).toBeGreaterThan(500000);
+  expect(opts(b, 0).maxTokens).toBeLessThan(524000);
+  expect(saved.some(v => (v as any).contextTokens === 524000)).toBe(true);
+  lastPower.thinking = ''; lastPower.maxTokens = '';
+});

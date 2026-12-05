@@ -98,6 +98,24 @@ export function detectServer(backend: Pick<Backend, 'aiListModels' | 'aiChat' | 
 }
 
 /**
+ * The model's context size as the server reports it now (GET /models: vLLM max_model_len, or context_length), saved when it
+ * differs from the stored one (the server may have been restarted with another limit); the stored size when the server does not
+ * say or cannot be reached.
+ */
+export async function liveContextTokens(backend: Pick<Backend, 'aiListModels' | 'loadSettings' | 'saveSettings'>, s: AiSettings,
+  timeoutMs = DETECT_WAIT_MS): Promise<number | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });
+    const list = await Promise.race([Promise.resolve().then(() => backend.aiListModels(s.baseUrl, s.apiKey)), late]);
+    const n = Array.isArray(list) ? list.find(m => m.id.toLowerCase() === s.model.trim().toLowerCase())?.contextTokens : undefined;
+    if (!n) return s.contextTokens;
+    if (n !== s.contextTokens) await saveFound(backend, s, { contextTokens: n });
+    return n;
+  } catch { return s.contextTokens; } finally { clearTimeout(timer); }
+}
+
+/**
  * `s` with what `detecting` found within `ms`: all of it, or (when the picture probe is slower) the server kind and context size
  * if the list was in by then. Later results are still saved by detectServer.
  */

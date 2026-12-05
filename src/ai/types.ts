@@ -1,4 +1,4 @@
-export type Thinking = 'server' | 'low' | 'medium' | 'high' | 'xhigh';
+export type Thinking = 'server' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 /** What Test Connection found: "vllm" (GET /models says owned_by "vllm") or "openai" (any other server). */
 export type ServerKind = 'vllm' | 'openai';
 export interface AiSettings {

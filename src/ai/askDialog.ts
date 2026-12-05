@@ -12,7 +12,7 @@ import { createAiAnimation } from './aiAnimation';
 import { thinkingOnly } from './clean';
 import { type CodeSelection, applyCodeProposal, extractCode, skippedProblem } from './codeMode';
 import { buildCodeRequest, buildFixRequest, buildFormRequest, type FixError } from './context';
-import { detectServer, isVisionError, withDetected } from './detect';
+import { detectServer, isVisionError, liveContextTokens, withDetected } from './detect';
 import { effortFor, retryEffort } from './effort';
 import { renderFormImage } from './formImage';
 import { fitText, layoutProblems, snapNearMisses } from './layoutCheck';
@@ -158,14 +158,19 @@ async function askAiNow(ide: IdeState, backend: Backend, ui: { codeWindowFor(ite
   if (!stored) return;
   // what the settings do not know yet (server kind, vision) is found while the user types
   const probe = new AbortController();   // stops the picture probe when the request dialog is cancelled
-  const detecting = detectServer(backend, stored, probe.signal);
+  // one GET /models for both: the detection and the model's limit as the server reports it now (it may have been restarted
+  // with another one), which the dialog's output budgets follow
+  let models: ReturnType<Backend['aiListModels']> | undefined;
+  const listOnce: Backend = Object.assign(Object.create(backend) as Backend, { aiListModels: (url: string, key: string) => (models ??= backend.aiListModels(url, key)) });
+  const detecting = detectServer(listOnce, stored, probe.signal);
+  const limit = liveContextTokens(listOnce, stored);
 
   const project = ide.project;
   const codeMode = view.kind === 'code';
   const form = project.forms.find(f => f.id === itemId) ?? null;
   const proc = codeWin ? listProcedures(codeWin.getSource()).find(p => codeWin.getCursorLine() >= p.line && codeWin.getCursorLine() <= p.endLine) : undefined;
   const request = customPrompt === undefined ? await showRequestDialog(doc, {
-    itemName: item.name, model: stored.model, form, codeMode, selection: codeWin?.getSelection?.()?.text, procName: proc?.name,
+    itemName: item.name, model: stored.model, thinking: stored.thinking, maxTokens: stored.maxTokens, contextTokens: limit, form, codeMode, selection: codeWin?.getSelection?.()?.text, procName: proc?.name,
     vision: imagesAvailable(stored) ? stored.vision : false, detected: detecting.done,
     formPictureDefault: stored.formPicture !== 'off', backend,
     renderFormPicture: async () => { try { return form ? await formPictures.render(form) : null; } catch { return null; } },
@@ -175,10 +180,11 @@ async function askAiNow(ide: IdeState, backend: Backend, ui: { codeWindowFor(ite
   // a modal dialog from here on, until the conversation's own dialogs take over
   const hold = holdDialog(doc, `Connecting to ${stored.model}...`);
   try {
-    let settings = await Promise.race([withDetected(stored, detecting), hold.result.then(() => null)]);
+    let settings = await Promise.race([Promise.all([withDetected(stored, detecting), limit]).then(([s, n]) => (n ? { ...s, contextTokens: n } : s)), hold.result.then(() => null)]);
     // cancelled, or the IDE changed meanwhile (another project, the program started, the code window closed)
     if (!settings || hold.cancelled() || ide.mode !== 'design' || ide.project !== project || (codeMode && ui.codeWindowFor(itemId) !== codeWin)) return;
-    if (request) settings = { ...settings, formPicture: request.formPicture || request.references.length ? undefined : 'off' };
+    if (request) settings = { ...settings, formPicture: request.formPicture || request.references.length ? undefined : 'off',
+      ...(request.thinking ? { thinking: request.thinking } : {}), ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}) };
     const applied = await converseAbout(ide, backend, doc, { settings, hold, project, itemId, codeMode, codeWin, prompt, request: request ?? undefined });
     if (applied && !codeMode && o.afterApply && ide.project === project) await o.afterApply(itemId, settings);
   } finally { hold.close(); }
