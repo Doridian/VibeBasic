@@ -410,7 +410,14 @@ impl Sockets {
       }
       Target::Udp(s) => {
         let addrs = resolve(host, port).await?;
-        let addr = addrs.iter().find(|a| a.is_ipv4()).unwrap_or(&addrs[0]);
+        let local = s.local_addr().map_err(io_err)?;
+        let compatible = addrs.iter().find(|addr| addr.is_ipv4() == local.is_ipv4());
+        let addr = match (compatible, addrs[0]) {
+          (Some(addr), _) => *addr,
+          // A dual-stack IPv6 socket can also reach an IPv4-only host using a mapped address.
+          (None, SocketAddr::V4(v4)) => SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port()),
+          (None, SocketAddr::V6(_)) => return Err("10047|Address family not supported by protocol family".to_string()),
+        };
         s.send_to(data, addr).await.map(|_| ()).map_err(io_err)
       }
     }
@@ -693,6 +700,21 @@ mod tests {
       assert!(!accept_is_transient(&Error::from_raw_os_error(c)), "{c}");
     }
     assert!(!accept_is_transient(&Error::from(K::InvalidInput)));
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn udp_ipv6_bind_sends_to_localhost() {
+    if !resolve("localhost", 0).await.unwrap().iter().any(SocketAddr::is_ipv6) { return; }
+    let listener = UdpSocket::bind("[::1]:0").await.unwrap();
+    let s = Sockets::default();
+    let (emit, _) = collector();
+    s.bind_udp(1, 0, "::1", emit).await.unwrap();
+    s.send(1, b"hello", "localhost", listener.local_addr().unwrap().port()).await.unwrap();
+    let mut buf = [0; 8];
+    let (n, sender) = tokio::time::timeout(Duration::from_secs(5), listener.recv_from(&mut buf)).await.unwrap().unwrap();
+    assert_eq!(&buf[..n], b"hello");
+    assert!(sender.is_ipv6());
+    s.close_all();
   }
 
   #[tokio::test(flavor = "multi_thread")]

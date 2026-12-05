@@ -6,7 +6,7 @@
 //
 // Every rule stays silent when it is not sure: a name it cannot resolve to a declared variable, a callee that may be
 // something else than a procedure, a type it does not know.
-import { gfxExprs, type Expr, type MissingArg, type ModuleAst, type Param, type PrintItem, type ProcDecl, type Stmt, type VarDecl, type VBTypeName } from './ast';
+import { argNames, argumentIndex, gfxExprs, type Expr, type MissingArg, type ModuleAst, type Param, type PrintItem, type ProcDecl, type Stmt, type VarDecl, type VBTypeName } from './ast';
 import { BUILTIN_CLASSES } from './builtins';
 
 export interface CheckModule { name: string; kind: 'form' | 'module' | 'class'; ast: ModuleAst }
@@ -175,7 +175,19 @@ export function compileProblems(modules: CheckModule[], opts: CompileCheckOption
         if (target.kind !== 'name') return;
         const r = resolve(target.name);
         if (!r || !('proc' in r)) return;
-        r.proc.params.forEach((p, i) => { if (i < args.length) arg(r.proc, r.module, p, args[i], line); });
+        const names = argNames(args);
+        let bound: (Expr | MissingArg | undefined)[] = args;
+        if (names) {
+          const params = r.proc.params.filter(p => !p.paramArray).map(p => p.name);
+          const ordered: (Expr | MissingArg | undefined)[] = [];
+          for (let i = 0; i < args.length; i++) {
+            const index = argumentIndex(i, names[i], params);
+            if (index < 0 || ordered[index] !== undefined) return; // runtime reports an invalid name or duplicate
+            ordered[index] = args[i];
+          }
+          bound = ordered;
+        }
+        r.proc.params.forEach((p, i) => { const a = bound[i]; if (a) arg(r.proc, r.module, p, a, line); });
       };
       const expr = (e: Expr | MissingArg, line: number): void => {
         walkExpr(e, x => {

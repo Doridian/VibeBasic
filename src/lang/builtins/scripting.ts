@@ -187,8 +187,8 @@ const buildPath = (path: string, name: string): string => {
 /** A drive's or the system's root folder ("/", on Windows "C:\"). */
 const isRootPath = (p: string): boolean => (winPaths() ? winIsRoot(p) : p === '/');
 
-const mtimeDate = (st: FileStat): VBValue => {
-  const d = new Date(st.mtime);
+const fileDate = (time: number): VBValue => {
+  const d = new Date(time);
   return dateFrom(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
 };
 
@@ -257,7 +257,9 @@ abstract class FsEntry implements VBObject {
       case 'name': case 'shortname': return fileNameOf(this.path);
       case 'path': case 'shortpath': return this.path;
       case 'parentfolder': return isRootPath(this.path) ? Empty : new FsFolder(this.ctx, parentOf(this.path));
-      case 'datelastmodified': case 'datecreated': case 'datelastaccessed': return this.stat().then(mtimeDate) as unknown as VBValue;
+      case 'datelastmodified': return this.stat().then(st => fileDate(st.mtime)) as unknown as VBValue;
+      case 'datecreated': return this.stat().then(st => fileDate(st.birthtime ?? st.mtime)) as unknown as VBValue;
+      case 'datelastaccessed': return this.stat().then(st => fileDate(st.atime ?? st.mtime)) as unknown as VBValue;
       case 'attributes':
         return this.stat().then(st => (st.readOnly ? 1 : 0) | (st.hidden ? 2 : 0) | (st.isDir ? 16 : 32)) as unknown as VBValue;
     }
@@ -318,9 +320,23 @@ class TextStream implements VBObject {
   readonly vbTypeName = 'TextStream';
   private col = 1;
   private lines = 1;
+  private readPos = 0;
   constructor(private f: FileIO, private num: number, private reading: boolean) {}
 
   private reader() { if (!this.reading) throw new VBRuntimeError(54); return this.f.reader(this.num); }
+
+  /** Updates the line and column using only the text consumed since the last position query. */
+  private trackReadPosition(text: string, end: number): void {
+    for (let i = this.readPos; i < end; i++) {
+      const ch = text[i];
+      if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' || text[i - 1] !== '\r') this.lines++;
+        this.col = 1;
+      } else this.col++;
+    }
+    this.readPos = end;
+  }
+
   private write(text: string): VBValue | Promise<VBValue> {
     if (this.reading) throw new VBRuntimeError(54);
     const i = Math.max(text.lastIndexOf('\n'), -1);
@@ -345,8 +361,9 @@ class TextStream implements VBObject {
     switch (l) {
       case 'atendofstream': return r.eof;
       case 'atendofline': return r.eof || t[r.pos] === '\r' || t[r.pos] === '\n';
-      case 'line': return (t.slice(0, r.pos).match(/\r\n|\r|\n/g)?.length ?? 0) + 1;
-      default: return r.pos - Math.max(t.lastIndexOf('\n', r.pos - 1), t.lastIndexOf('\r', r.pos - 1));
+      default:
+        this.trackReadPosition(t, r.pos);
+        return l === 'line' ? this.lines : this.col;
     }
   }
 

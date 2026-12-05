@@ -298,8 +298,7 @@ pub fn copy(from: &str, to: &str) -> Result<(), String> {
   std::fs::copy(f, t).map(|_| ()).map_err(|e| io_err(&e, t, 75))
 }
 
-/// The same file under two names: the same device and inode on Unix (a hard link too); on Windows the same final path
-/// (another spelling or a symlink; a hard link is not caught there).
+/// The same file under two names, including hard links.
 #[cfg(unix)]
 fn same_file(_: &Path, a: &std::fs::Metadata, _: &Path, b: &std::fs::Metadata) -> bool {
   use std::os::unix::fs::MetadataExt;
@@ -308,6 +307,23 @@ fn same_file(_: &Path, a: &std::fs::Metadata, _: &Path, b: &std::fs::Metadata) -
 
 #[cfg(windows)]
 fn same_file(a: &Path, _: &std::fs::Metadata, b: &Path, _: &std::fs::Metadata) -> bool {
+  use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+  use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FileIdInfo, GetFileInformationByHandleEx};
+
+  fn id(file: &std::fs::File) -> Option<(u64, [u8; 16])> {
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the handle remains open and info is the requested output structure.
+    let ok = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileIdInfo, (&raw mut info).cast(), size_of::<FILE_ID_INFO>() as u32) };
+    (ok != 0).then_some((info.VolumeSerialNumber, info.FileId.Identifier))
+  }
+
+  let open = |p| std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(p);
+  if let (Ok(left), Ok(right)) = (open(a), open(b))
+    && let (Some(x), Some(y)) = (id(&left), id(&right))
+  {
+    return x == y;
+  }
+  // Some filesystems do not provide file IDs. Keep recognizing equal final paths there.
   matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
@@ -346,6 +362,10 @@ pub struct FileStat {
   pub size: u64,
   /// Modification time, ms since 1970 (UTC).
   pub mtime: f64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub birthtime: Option<f64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub atime: Option<f64>,
   pub read_only: bool,
   pub hidden: bool,
   /// Windows: the attributes GetAttr reports (read-only 1, hidden 2, system 4, directory 16, archive 32).
@@ -353,21 +373,25 @@ pub struct FileStat {
   pub attrs: Option<u32>,
 }
 
+fn epoch_millis(time: std::time::SystemTime) -> f64 {
+  match time.duration_since(std::time::UNIX_EPOCH) {
+    Ok(after) => after.as_millis() as f64,
+    Err(before) => -(before.duration().as_millis() as f64),
+  }
+}
+
 /// None when nothing is there.
 pub fn stat(path: &str) -> Option<FileStat> {
   let p = PathBuf::from(path);
   let meta = std::fs::metadata(&p).ok()?;
-  let mtime = meta
-    .modified()
-    .ok()
-    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-    .map(|d| d.as_millis() as f64)
-    .unwrap_or(0.0);
+  let mtime = meta.modified().ok().map(epoch_millis).unwrap_or(0.0);
+  let birthtime = meta.created().ok().map(epoch_millis);
+  let atime = meta.accessed().ok().map(epoch_millis);
   let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
   let attrs = crate::files::windows_attributes(&meta);
   let hidden = !name.is_empty() && crate::files::is_hidden(&name, attrs);
   let attrs = attrs.map(|a| a & (1 | 2 | 4 | 16 | 32));
-  Some(FileStat { is_dir: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() }, mtime, read_only: meta.permissions().readonly(), hidden, attrs })
+  Some(FileStat { is_dir: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() }, mtime, birthtime, atime, read_only: meta.permissions().readonly(), hidden, attrs })
 }
 
 #[tauri::command]
@@ -623,6 +647,43 @@ mod tests {
     assert_eq!(files.open(&s(&dir.path().join("no/x.txt")), "output", "").unwrap_err(), "76|Path not found");
     assert_eq!(files.open(&s(dir.path()), "input", "").unwrap_err(), "75|Path/File access error");
     assert_eq!(files.open(&s(&dir.path().join("nope.bin")), "binary", "read").unwrap_err(), "53|File not found");
+  }
+
+  #[test]
+  fn filecopy_refuses_hard_links_under_different_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("blå.txt");
+    let link = dir.path().join("東京.txt");
+    std::fs::write(&source, "precious").unwrap();
+    std::fs::hard_link(&source, &link).unwrap();
+    assert_eq!(copy(&s(&source), &s(&link)).unwrap_err(), "70|Permission denied");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "precious");
+  }
+
+  #[test]
+  fn file_stat_preserves_pre_epoch_modification_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old");
+    let file = std::fs::File::create(&path).unwrap();
+    let when = std::time::UNIX_EPOCH - std::time::Duration::from_secs(86400);
+    file.set_modified(when).unwrap();
+    drop(file);
+    assert_eq!(stat(&s(&path)).unwrap().mtime, -86400000.0);
+  }
+
+  #[test]
+  fn file_stat_exposes_creation_and_access_when_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dates");
+    let file = std::fs::File::create(&path).unwrap();
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400);
+    file.set_times(std::fs::FileTimes::new().set_accessed(when)).unwrap();
+    drop(file);
+    let data = serde_json::to_value(stat(&s(&path)).unwrap()).unwrap();
+    assert_eq!(data["atime"].as_f64(), Some(86400000.0));
+    if let Ok(created) = std::fs::metadata(&path).unwrap().created() {
+      assert_eq!(data["birthtime"].as_f64(), Some(created.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64));
+    }
   }
 
   #[test]

@@ -636,11 +636,29 @@ export function dateFrom(y: number, m: number, d: number, h = 0, n = 0, s = 0): 
   return { kind: 'date', serial: days < 0 ? days - frac : days + frac };
 }
 
+/** Calendar day of an OLE serial, relative to 1899-12-30. */
+export const dateDay = (serial: number): number => Math.trunc(serial) + 0;
+
+/** The fraction of the calendar day elapsed, including for negative serials. */
+export const dateTimeFraction = (serial: number): number => Math.abs(serial % 1);
+
+/** Days on a chronological scale, where adding a fraction always moves forward. */
+export const dateToDays = (serial: number): number => serial < 0 ? dateDay(serial) + dateTimeFraction(serial) : serial;
+
+/** Converts chronological days back to the OLE representation. */
+export function dateFromDays(days: number): VBDate {
+  if (days >= 0) return { kind: 'date', serial: days };
+  const day = Math.floor(days);
+  const serial = day - (days - day);
+  // Rounding a fraction up to a full day advances to the next midnight.
+  return { kind: 'date', serial: serial === day - 1 ? day + 1 : serial };
+}
+
 /** Split a serial into calendar parts (inverse of `dateFrom`). */
 export function dateParts(serial: number): { y: number; m: number; d: number; h: number; n: number; s: number } {
-  let days = serial < 0 ? Math.ceil(serial) : Math.floor(serial);
-  let secs = Math.round(Math.abs(serial - days) * 86400);
-  if (secs >= 86400) { secs -= 86400; days += serial < 0 ? -1 : 1; }
+  let days = dateDay(serial);
+  let secs = Math.round(dateTimeFraction(serial) * 86400);
+  if (secs >= 86400) { secs -= 86400; days++; }
   const dt = new Date((days - OLE_EPOCH_DAYS) * DAY_MS);
   return {
     y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate(),

@@ -4,7 +4,7 @@
 
 import { VBRuntimeError } from '../errors';
 import { Null, VBArray, VBRecord, toBool, toStr, type VBValue } from '../values';
-import { def, intArg, isNullV, isTextCompare, optInt, repeat, textMode } from './util';
+import { def, intArg, isNullV, optInt, repeat, textMode } from './util';
 
 // ---- Windows-1252 ----
 
@@ -148,9 +148,9 @@ def('InStr', 2, 4, (a, ctx) => {
   return hay.indexOf(needle, start - 1) + 1;
 });
 
-def('InStrRev', 2, 4, a => {
+def('InStrRev', 2, 4, (a, ctx) => {
   if (isNullV(a[0]) || isNullV(a[1])) return Null;
-  const text = isTextCompare(a[3]);
+  const text = textMode(a[3] ?? 0, ctx);
   const hay = fold(toStr(a[0]), text);
   const needle = fold(toStr(a[1]), text);
   let start = optInt(a[2], -1);
@@ -171,9 +171,9 @@ def('StrComp', 2, 3, (a, ctx) => {
   return x < y ? -1 : x > y ? 1 : 0;
 });
 
-def('Replace', 3, 6, a => {
+def('Replace', 3, 6, (a, ctx) => {
   if (isNullV(a[0])) return Null;
-  const text = isTextCompare(a[5]);
+  const text = textMode(a[5] ?? 0, ctx);
   let s = toStr(a[0]);
   const find = toStr(a[1]);
   const repl = toStr(a[2]);
@@ -201,12 +201,12 @@ def('Replace', 3, 6, a => {
 
 // ---- Split / Join ----
 
-def('Split', 1, 4, a => {
+def('Split', 1, 4, (a, ctx) => {
   if (isNullV(a[0])) throw new VBRuntimeError(94);
   const s = toStr(a[0]);
   const delim = a[1] === undefined ? ' ' : toStr(a[1]);
   const limit = optInt(a[2], -1);
-  const text = isTextCompare(a[3]);
+  const text = textMode(a[3] ?? 0, ctx);
   let parts: string[];
   if (s === '' || limit === 0) parts = [];
   else if (delim === '') parts = [s];
@@ -229,11 +229,11 @@ def('Split', 1, 4, a => {
 });
 
 /** Filter(strings, match[, include[, compare]]): the elements that contain `match` (or, with include False, do not). */
-def('Filter', 2, 4, a => {
+def('Filter', 2, 4, (a, ctx) => {
   const arr = a[0];
   if (isNullV(arr) || isNullV(a[1])) throw new VBRuntimeError(94);
   if (!(arr instanceof VBArray) || arr.bounds.length !== 1) throw new VBRuntimeError(13);
-  const text = isTextCompare(a[3]);
+  const text = textMode(a[3] ?? 0, ctx);
   const match = fold(toStr(a[1]), text);
   const include = a[2] === undefined || toBool(a[2]);
   const hits = arr.values().map(v => toStr(v)).filter(v => fold(v, text).includes(match) === include);

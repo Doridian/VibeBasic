@@ -12,6 +12,30 @@ async function run(body: string, opts: { locale?: string; appTitle?: string; set
   return host.lines();
 }
 
+
+test('date functions follow the OLE time of day before the epoch', async () => {
+  expect(await run(`Dim d As Date
+d = CDate(-1.25)
+Debug.Print CDbl(DateValue(d)); CDbl(TimeValue(d))
+Debug.Print Weekday(d) = Weekday(DateSerial(1899, 12, 29))
+Debug.Print DateDiff("d", DateSerial(1899, 12, 29), d)
+Debug.Print DateDiff("h", d, CDate(-1.5))
+Debug.Print Hour(DateAdd("h", 1, d))
+Debug.Print CDbl(DateAdd("h", 18, d))
+Debug.Print CDbl(DateAdd("d", 1, d))
+Debug.Print DatePart("y", d)
+Debug.Print Format(d, "w") = Format(DateSerial(1899, 12, 29), "w")`))
+    .toEqual(['-1  .25 ', 'True', ' 0 ', ' 6 ', ' 7 ', ' 0 ', ' .25 ', ' 363 ', 'True']);
+});
+
+test('DateAdd reaches the OLE epoch at midnight from before the epoch', async () => {
+  expect(await run(`Debug.Print CDbl(DateAdd("h", 22, #12/29/1899 2:00:00 AM#))
+Debug.Print CDbl(DateAdd("s", 3, #12/29/1899 11:59:57 PM#))
+Debug.Print Second(DateAdd("s", 4, #12/29/1899 11:59:57 PM#))
+Debug.Print CDbl(DateAdd("s", 0, CDate(-1.9999999999))) = -1.9999999999`))
+    .toEqual([' 0 ', ' 0 ', ' 1 ', 'True']);
+});
+
 test('$ variants and bare names', async () => {
   expect(await run(`Debug.Print Left$("abc", 2); Mid$("abcdef", 2, 3); UCase$("x"); Chr$(65); Trim$("  y "); Str$(5)
 Debug.Print Format$(5, "00")

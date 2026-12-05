@@ -278,6 +278,7 @@ test('dateParts inverts dateFrom', () => {
   expect(dateParts(dateFrom(2024, 2, 29, 13, 45, 30).serial)).toEqual({ y: 2024, m: 2, d: 29, h: 13, n: 45, s: 30 });
   expect(dateParts(0)).toEqual({ y: 1899, m: 12, d: 30, h: 0, n: 0, s: 0 });
   expect(dateParts(-1.25)).toEqual({ y: 1899, m: 12, d: 29, h: 6, n: 0, s: 0 });
+  expect(dateParts(-1.999999)).toEqual({ y: 1899, m: 12, d: 30, h: 0, n: 0, s: 0 });
 });
 
 // ---- arrays ----

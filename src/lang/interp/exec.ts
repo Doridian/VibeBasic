@@ -875,7 +875,13 @@ function* execInner(f: Frame, s: Stmt): Gen<Completion> {
         }
         if (!(v instanceof Variable) || v.opts.isConst) throw compileError('Expected: array');
         const cur = v.value;
-        if (cur instanceof VBArray) cur.redim(bounds, s.preserve);
+        if (cur instanceof VBArray) {
+          const type = d.type === undefined ? cur.elemType : rt.resolveType(d.type, f.module);
+          if (!cur.fixed && v.type === 'Variant' && !v.opts.isArray && !sameType(type, cur.elemType)) {
+            if (s.preserve) throw new VBRuntimeError(13);
+            replaceValue(v, rt.newArray(type, bounds, false));
+          } else cur.redim(bounds, s.preserve);
+        }
         else if (v.type === 'Variant') replaceValue(v, rt.newArray(rt.resolveType(d.type, f.module), bounds, false));
         else throw compileError('Expected: array');
       }
