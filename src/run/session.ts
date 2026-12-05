@@ -174,6 +174,17 @@ export class RunSession implements Host, FormSession {
     this.maybeEnd();
   }
 
+  /**
+   * Runs one procedure of a standard module instead of the Startup Object (a host's "Run Sub", or code started from a
+   * host's own command); the program ends when it returns and no form is loaded. Error 35 when the module has no such
+   * procedure.
+   */
+  async startProcedure(moduleName: string, proc: string): Promise<void> {
+    if (!this.program.hasProcedure(moduleName, proc)) throw new VBRuntimeError(35, `Sub or Function not defined: ${moduleName}.${proc}`);
+    if (this.usesPrinters) await this.loadPrinters();
+    await this.fire(moduleName, proc, []);
+  }
+
   end(): void { this.program.end(); }
 
   /** Printers and the default Printer from the host (none when it cannot tell within a few seconds). */

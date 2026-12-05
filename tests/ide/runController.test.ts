@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { EditorView } from '@codemirror/view';
 import type { Backend } from '../../src/backend/backend';
+import type { VBObject } from '../../src/lang/host';
 import { openCodeWindow, type CodeWindow } from '../../src/ide/codeWindow';
 import { createImmediateWindow } from '../../src/ide/immediate';
 import { IdeState } from '../../src/ide/ideState';
@@ -253,4 +254,46 @@ test('F8 in design starts and breaks in Form_Load; stepping stays armed for the 
   clickButton();
   await until(() => ide.mode === 'break');
   expect(w.win.el.querySelector('.cm-line.cm-vb-break')!.textContent).toBe('  c = 3');
+});
+
+test('createSession: a host session with its own global object; start, step and Restart at an entry procedure', async () => {
+  setup('Private Sub Form_Load()\n    Debug.Print "form"\nEnd Sub\n', 'Sub Hello()\n    Debug.Print Greeting.Text\n    Debug.Print "done"\nEnd Sub\n');
+  const { RunSession } = await import('../../src/run/session');
+  const greeter: VBObject = {
+    vbTypeName: 'Greeter', hasMember: n => n.toLowerCase() === 'text', getMember: () => 'hi from host', setMember: () => {}, callMethod: () => 'hi from host',
+  };
+  class HostSession extends RunSession {
+    override resolveName(moduleName: string, name: string) {
+      return super.resolveName(moduleName, name) ?? (name.toLowerCase() === 'greeting' ? greeter : undefined);
+    }
+  }
+  immHost.innerHTML = '';
+  const immediate = createImmediateWindow(immHost, () => rc.session, () => ide.project);
+  rc = new RunController(ide, () => new InlineFormHost(container), id => {
+    const w = openCodeWindow(ide, id, { mdiHost: mdi });
+    wins.set(id, w);
+    return w;
+  }, { immediate, doc: document, createSession: (p, h, cb) => new HostSession(p, h, cb, 'ide') });
+  const entry = { moduleName: 'Module1', procName: 'Hello' };
+  await rc.start(false, undefined, entry);
+  await until(() => ide.mode === 'design');
+  expect(imm().value).toContain('hi from host');
+  expect(imm().value).not.toContain('form');   // the Startup Object did not run
+  rc.step('into', entry);
+  await until(() => ide.mode === 'break');
+  expect(rc.session).toBeInstanceOf(HostSession);
+  expect(wins.get('m1')!.win.el.querySelector('.cm-line.cm-vb-break')!.textContent).toBe('    Debug.Print Greeting.Text');
+  await rc.restart();   // Restart (from break, before the first line ran) runs the entry procedure again
+  await until(() => ide.mode === 'design');
+  expect(imm().value.match(/hi from host/g)?.length).toBe(2);
+  expect(imm().value).not.toContain('form');
+});
+
+test('start with an entry procedure the module does not have shows a message and returns to design', async () => {
+  setup('', 'Sub Hello()\nEnd Sub\n');
+  msgBox.mockClear();
+  msgBox.mockImplementationOnce(async () => 1);
+  await rc.start(false, undefined, { moduleName: 'Module1', procName: 'Nope' });
+  expect(String(msgBox.mock.calls[0][1].prompt)).toContain('Module1.Nope');
+  expect(ide.mode).toBe('design');
 });

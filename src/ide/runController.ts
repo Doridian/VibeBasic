@@ -16,8 +16,9 @@ import { listProcedures } from '../model/procedures';
 import { lineOperands } from '../ai/context';
 import { compositeCmd, setCodeCmd } from '../model/commands';
 import { moduleKind } from '../model/types';
-import { RunSession } from '../run/session';
+import { RunSession, type SessionCallbacks } from '../run/session';
 import type { FormHost } from '../run/formHost';
+import type { Project } from '../model/types';
 import { compileErrorBox, messageBox98, restartDialog } from '../ui98/dialogs';
 import { breakpointsOf, getCodeWindow, setBreakLineSource, type CodeWindow } from './codeWindow';
 import type { IdeState } from './ideState';
@@ -29,7 +30,15 @@ export interface RunOptions {
   doc?: Document;
   /** Ask AI on an error: the error dialog's button (the program is in break mode on the line, or in design for a compile error before the start). */
   onAskAi?: (fix: ErrorToFix) => void;
+  /**
+   * Makes the session of a run (default: a RunSession in 'ide' mode). A host that embeds the IDE passes a RunSession
+   * subclass with its own global objects and keeps the run, break and debug state machine.
+   */
+  createSession?: (project: Project, host: FormHost, callbacks: SessionCallbacks) => RunSession;
 }
+
+/** A procedure of a standard module to run instead of the Startup Object (`start`'s `entry`). */
+export interface RunEntry { moduleName: string; procName: string }
 
 /** An error the AI should fix: the form or module, the error and (run-time errors) the variables of the stopped frame. */
 export interface ErrorToFix {
@@ -63,6 +72,8 @@ export class RunController {
   private applying = false;
   /** The previous run's host teardown: a new run waits for it (Shift+F5), so it cannot destroy the new run's windows. */
   private lastDispose: Promise<void> = Promise.resolve();
+  /** The entry procedure of the current (or last) run; Restart runs it again. */
+  private entry: RunEntry | undefined;
 
   constructor(private ide: IdeState, private hostFactory: () => FormHost, private openCode: (itemId: string) => CodeWindow, private opts: RunOptions = {}) {
     ide.on('breakpoints', () => this.syncBreakpoints());   // F9 in run or break mode reaches the running program
@@ -148,8 +159,11 @@ export class RunController {
     await Promise.race([this.lastDispose, new Promise(r => setTimeout(r, 3000))]);
   }
 
-  /** F5 / Ctrl+F5. In break mode F5 continues. With `go`, a step or Run To Cursor (Debug menu). */
-  async start(fullCompile: boolean, go?: DebugGo): Promise<void> {
+  /**
+   * F5 / Ctrl+F5. In break mode F5 continues. With `go`, a step or Run To Cursor (Debug menu). With `entry`, the run
+   * starts with that procedure instead of the Startup Object (ignored in break mode).
+   */
+  async start(fullCompile: boolean, go?: DebugGo, entry?: RunEntry): Promise<void> {
     if (this.ide.mode === 'break') {
       if (await this.applyEdits() !== 'continue' || this.ide.mode !== 'break') return;   // Edit and Continue first
       if (go && this.session) this.arm(this.session, go);
@@ -157,6 +171,7 @@ export class RunController {
       return;
     }
     if (this.ide.mode === 'run' || this.starting || this.ide.busy) return;
+    this.entry = entry;
     this.starting = true;
     let session: RunSession | null;
     try {
@@ -167,7 +182,7 @@ export class RunController {
     if (!session) return;
     if (go) this.arm(session, go);
     try {
-      await session.start();
+      await (entry ? session.startProcedure(entry.moduleName, entry.procName) : session.start());
     } catch (e) {
       console.error(e);
       session.end();
@@ -216,7 +231,7 @@ export class RunController {
         if (this.session !== s) return 'restarted';   // ended meanwhile
         await this.endAndWait();
         this.applying = false;
-        await this.start(false);
+        await this.start(false, undefined, this.entry);
         return 'restarted';
       }
       // Undo the edit: every changed module's code back to what the program runs, as one undoable change
@@ -258,7 +273,8 @@ export class RunController {
     const host = this.hostFactory();
     let session!: RunSession;
     try {
-      session = new RunSession(p, host, {
+      const make = this.opts.createSession ?? ((pr, h, cb) => new RunSession(pr, h, cb, 'ide'));
+      session = make(p, host, {
         debugPrint: (t, nl) => this.opts.immediate?.print(t, nl),
         onBreak: info => this.onBreak(info),
         onEnded: () => this.ended(session),
@@ -268,7 +284,7 @@ export class RunController {
         },
         readFile: this.opts.readFile ?? (async () => { throw new Error('ENOENT'); }),
         appPath: this.appPath(),
-      }, 'ide');
+      });
     } catch (e) {
       this.disposeHost(host);
       if (e instanceof VBSyntaxError) { await this.showCompileError(e); return null; }
@@ -281,16 +297,16 @@ export class RunController {
     return session;
   }
 
-  /** F8 / Shift+F8 / Ctrl+Shift+F8: in design mode it starts the program and breaks at the first statement. */
-  step(mode: 'into' | 'over' | 'out'): void {
+  /** F8 / Shift+F8 / Ctrl+Shift+F8: in design mode it starts the program (at `entry`, if given) and breaks at the first statement. */
+  step(mode: 'into' | 'over' | 'out', entry?: RunEntry): void {
     if (this.ide.mode === 'run' || (this.ide.mode === 'design' && mode === 'out')) return;
-    void this.start(false, { step: this.ide.mode === 'design' ? 'into' : mode });
+    void this.start(false, { step: this.ide.mode === 'design' ? 'into' : mode }, entry);
   }
 
-  /** Ctrl+F8: runs (or starts) until `line` of the module is reached. */
-  runToCursor(moduleName: string, line: number): void {
+  /** Ctrl+F8: runs (or starts, at `entry` if given) until `line` of the module is reached. */
+  runToCursor(moduleName: string, line: number, entry?: RunEntry): void {
     if (this.ide.mode === 'run') return;
-    void this.start(false, { runTo: { moduleName, line } });
+    void this.start(false, { runTo: { moduleName, line } }, entry);
   }
 
   private arm(s: RunSession, go: DebugGo): void {
@@ -319,8 +335,9 @@ export class RunController {
   }
 
   async restart(): Promise<void> {
+    const entry = this.entry;
     this.end();
-    await this.start(false);
+    await this.start(false, undefined, entry);
   }
 
   /**
