@@ -79,9 +79,10 @@ npm install
 npm run tauri dev      # run the IDE
 npm run build:app      # build VibeBasic.app (scripts/build-app.sh runs tauri build)
 npm test               # run the tests
+npm run ci             # run CI locally: type check, tests, frontend build, Rust tests
 ```
 
-On Windows and Linux, build with `npx tauri build --bundles nsis` or `npx tauri build --bundles deb,appimage` (tauri.conf.json lists only the macOS bundle). The release files are built by GitHub Actions (`.github/workflows/release.yml`) for each version tag; CI (`ci.yml`) runs the type check and the tests on all three systems.
+On Windows and Linux, build with `npx tauri build --bundles nsis` or `npx tauri build --bundles deb,appimage` (tauri.conf.json lists only the macOS bundle). The release files are built by GitHub Actions (`.github/workflows/release.yml`) for each version tag; CI (`ci.yml`) runs the type check and the tests on all three systems for every push, but `main` does not require it: run `npm run ci` (`scripts/ci.mjs`, the same steps) locally before pushing to `main`.
 
 GitHub is the source of truth: `main` holds the current source, and version tags identify released source. Publish a release by pushing its version tag after the version files and changelog are committed to `main`. GitHub Actions runs the tests and builds every download from that tag; reruns replace all release assets with those builds. Local builds are for development and testing.
 
