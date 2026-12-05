@@ -8,6 +8,7 @@ import type { Backend } from '../backend/backend';
 import type { CodeWindow } from '../ide/codeWindow';
 import type { IdeState } from '../ide/ideState';
 import { MemoryFs } from '../lang/fileio/memoryFs';
+import { winPaths } from '../platform';
 import { compositeCmd, setCodeCmd } from '../model/commands';
 import type { ControlDef, Project } from '../model/types';
 import type { FileDialogRequest } from '../run/commonDialog';
@@ -30,7 +31,15 @@ export type Trial = { kind: 'ok' } | { kind: 'error'; fix: ErrorToFix; where: st
 export const RUN_AND_FIX_ROUNDS = 3;
 /** What goes into every TextBox, one after the other (each followed by a click on every button). */
 export const TRY_VALUES: readonly string[] = ['12', '', 'abc'];
-const APP_PATH = '/app';
+/** The program's folder in a try, in the memory file system. */
+const APP_DIR = '/app';
+/** App.Path in a try: on Windows a Windows path, so that `App.Path & "\file"` resolves as it does in a real run. */
+const appPath = () => (winPaths() ? 'C:\\app' : APP_DIR);
+/**
+ * A path as the memory file system keeps it: a Windows path (C:\app\x.sav, as the runtime resolves it on Windows) as the
+ * POSIX path /app/x.sav. Live 2026-12-05: on Windows every App.Path & "\save.dat" in a try failed with error 76.
+ */
+export const sandboxPath = (p: string): string => p.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/') || '/';
 /** Buttons a try never clicks (they close the program or throw work away). */
 const CLOSING = /exit|close|quit|cancel|avslutt|lukk|avbryt|slett alt/i;
 
@@ -55,7 +64,7 @@ export function sandboxBackend(base: Backend, fs: MemoryFs): { backend: Backend;
   const PASS = new Set(['platform', 'sysInfo', 'environment', 'commandLine', 'prevInstance', 'getAppDir', 'getAppName', 'listVolumes',
     'dbQuery', 'dbExecute', 'dbClose', 'dbReset', 'dbBeginTrans', 'dbCommitTrans', 'dbRollbackTrans']);
   const own: Record<string, (...a: never[]) => unknown> = {
-    listDir: (p: string) => fs.listDir(p),
+    listDir: (p: string) => fs.listDir(sandboxPath(p)),
     dbOpen: (p: string) => base.dbOpen(memoryDb(p)).catch(() => refuse('A database')),
     clipboardGetText: () => Promise.resolve(clip),
     clipboardSetText: (t: string) => { clip = t; return Promise.resolve(); },
@@ -69,7 +78,9 @@ export function sandboxBackend(base: Backend, fs: MemoryFs): { backend: Backend;
       if (typeof k !== 'string') return v;
       if (k in own) return own[k];
       const f = (fs as unknown as Record<string, unknown>)[k];
-      if (/^(fio|fs|setting)/.test(k) && typeof f === 'function') return (f as (...a: unknown[]) => unknown).bind(fs);
+      // the file calls' paths (every string argument of fioOpen and fs*) as the memory file system keeps them
+      if (/^(fioOpen|fs)/.test(k) && typeof f === 'function') return (...a: unknown[]) => (f as (...a: unknown[]) => unknown).apply(fs, a.map(x => (typeof x === 'string' ? sandboxPath(x) : x)));
+      if (/^(fio|setting)/.test(k) && typeof f === 'function') return (f as (...a: unknown[]) => unknown).bind(fs);
       if (typeof v !== 'function') return v;
       if (PASS.has(k)) return (v as (...a: unknown[]) => unknown).bind(t);
       const what = /^(inet|sock|net)/.test(k) ? 'The network' : /^comm/.test(k) ? 'A serial port' : /print/i.test(k) ? 'The printer' : `The IDE (${k})`;
@@ -106,7 +117,7 @@ interface TryRun {
 function openTry(project: Project, base: Backend, doc: Document): TryRun {
   const p = structuredClone(project);
   const fs = new MemoryFs();
-  fs.mkdirs(APP_PATH);
+  fs.mkdirs(APP_DIR);
   const sandbox = sandboxBackend(base, fs);
   const box = doc.body.appendChild(doc.createElement('div'));
   box.setAttribute('aria-hidden', 'true');
@@ -116,7 +127,7 @@ function openTry(project: Project, base: Backend, doc: Document): TryRun {
   const items = [...p.forms, ...p.modules];
   const host = new TryHost(box, sandbox.backend);
   const session: RunSession = new RunSession(p, host, {
-    debugPrint: () => {}, onEnded: () => { ended = true; }, appPath: APP_PATH,
+    debugPrint: () => {}, onEnded: () => { ended = true; }, appPath: appPath(),
     readFile: async () => { throw new Error('ENOENT'); },
     onBreak: async info => {
       const e = info.error;

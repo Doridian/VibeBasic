@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { type Trial, runAndFix, runTestAndFix, tryProgram } from '../../src/ai/runAndFix';
+import { type Trial, runAndFix, runTestAndFix, sandboxPath, tryProgram } from '../../src/ai/runAndFix';
+import { platform, setPlatform } from '../../src/platform';
 import { loadAiSettings } from '../../src/ai/settings';
 import type { Backend } from '../../src/backend/backend';
 import { IdeState } from '../../src/ide/ideState';
@@ -111,6 +112,35 @@ test('tryProgram: MsgBox answered, files in a scratch area, Chr(271) after "12" 
   expect(t.where).toBe('with "12" typed into every text box, then clicking Go');
   expect(t.fix.lineValues?.join(', ')).toContain('n = 12');
   expect(document.body.children).toHaveLength(0);   // the hidden box is gone
+});
+
+test('on Windows a try saves and loads files under App.Path with a backslash, as a real run does', async () => {
+  const was = platform();
+  setPlatform('windows');
+  try {
+    expect(sandboxPath('C:\\app\\redalert.sav')).toBe('/app/redalert.sav');
+    expect(sandboxPath('C:\\')).toBe('/');
+    const p = newProject();
+    const f = newForm('Form1', [
+      'Private Sub Form_Load()',
+      '    Dim s As String',
+      '    Open App.Path & "\\redalert.sav" For Output As #1',
+      '    Print #1, "wave 3"',
+      '    Close #1',
+      '    If Dir(App.Path & "\\redalert.sav") = "" Then Err.Raise 53',
+      '    Open App.Path & "\\redalert.sav" For Input As #1',
+      '    Line Input #1, s',
+      '    Close #1',
+      '    MsgBox s',
+      'End Sub',
+    ].join('\n'));
+    p.forms = [f];
+    const touched: string[] = [];
+    const base = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : (...a: unknown[]) => { touched.push(String(k)); return Promise.reject(new Error(`${String(k)}(${a.length})`)); }) }) as Backend;
+    const t = await tryProgram(p, base, document, { pauseMs: 10 });
+    expect(t).toEqual({ kind: 'ok' });
+    expect(touched.filter(k => /^(fio|fs|setting|write|read)/.test(k))).toEqual([]);
+  } finally { setPlatform(was, was !== 'windows' ? false : true); }
 });
 
 test('the progress dialog names the AI and thinking level, shows what the try does now, and logs the error and the fix', async () => {
