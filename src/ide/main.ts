@@ -9,7 +9,7 @@ import { IdeState, OPTION_EXPLICIT, type IdeOptions } from './ideState';
 import { buildLayout, type IdeLayout } from './layout';
 import { buildMenus, type IdeActions } from './menus';
 import { askAi, askAiAboutError } from '../ai/askDialog';
-import { runAndFixAndReport } from '../ai/runAndFix';
+import { runAndFixAndReport, runTestAndFix } from '../ai/runAndFix';
 import { wizardDialog } from '../ai/wizardDialog';
 import { showAiLog } from '../ai/aiLog';
 import { getCodeWindow, openCodeWindow, registerCodeActions, type CodeEnv } from './codeWindow';
@@ -81,6 +81,7 @@ export function startIde(backend: Backend, root: HTMLElement = document.getEleme
       afterApply: (_id, settings) => (tryIt ? runAndFixAndReport(state, backend, settings, doc) : Promise.resolve()),
     });
   };
+  actions.runTestFix = () => { if (state.mode === 'design' && !state.busy && committed()) void runTestAndFix(state, backend, doc); };
   actions.aiLog = () => { void showAiLog(doc, text => backend.clipboardSetText(text)); };
   const recent = new RecentProjects(backend);
   const fc = new FileController(state, backend, doc, recent);

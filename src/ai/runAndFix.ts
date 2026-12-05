@@ -14,7 +14,8 @@ import type { FileDialogRequest } from '../run/commonDialog';
 import { InlineFormHost } from '../run/inlineFormHost';
 import { RunSession } from '../run/session';
 import { messageBox98 } from '../ui98/dialogs';
-import { type ErrorToFix, type Hold, holdDialog, runCodeConversation } from './askDialog';
+import { type ErrorToFix, type Hold, exclusive, holdDialog, runCodeConversation, settingsOrSetup } from './askDialog';
+import { liveContextTokens } from './detect';
 import { buildFixRequest, lineOperands } from './context';
 import { h } from '../ui98/dom';
 import { THINKING_LABELS } from './optionsTab';
@@ -288,15 +289,38 @@ export async function runAndFix(ide: IdeState, backend: Backend, settings: AiSet
   }
 }
 
-/** runAndFix, then a word to the user when there is something to say. */
-export async function runAndFixAndReport(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document): Promise<void> {
+/**
+ * runAndFix, then a word to the user when there is something to say. `o.title`: the message box title; `o.always`: also
+ * report a program that ran without errors and one that was stopped at something the try leaves out (the Tools command,
+ * where the user asked for the try; the AI Wizard only speaks up about fixes and errors).
+ */
+export async function runAndFixAndReport(ide: IdeState, backend: Backend, settings: AiSettings, doc: Document,
+  o: { title?: string; always?: boolean } = {}): Promise<void> {
   const events: string[] = [];
   const r = await runAndFix(ide, backend, settings, doc, { onEvent: e => events.push(e) });
   const steps = events.length ? `\n\nWhat happened:\n${events.map(e => `- ${e}`).join('\n')}` : '';
   const fixes = r.fixed === 1 ? 'one run-time error' : `${r.fixed} run-time errors`;
   const undo = r.fixed ? ' (Edit > Undo takes the fixes back)' : '';
-  const say = (prompt: string, buttons: number) => messageBox98(doc, { prompt, title: 'AI Wizard', buttons });
+  const say = (prompt: string, buttons: number) => messageBox98(doc, { prompt, title: o.title ?? 'AI Wizard', buttons });
   if (r.outcome === 'ok' && r.fixed) await say(`The program was tried and ${fixes} fixed${undo}.${steps}`, 64);
+  else if (r.outcome === 'ok' && o.always) await say(`The program was tried and ran without run-time errors. Every text box got a number, nothing and text, and every button was clicked except the ones that close the program.${steps}`, 64);
+  else if (r.outcome === 'blocked' && o.always) await say(`The program was tried${r.fixed ? ` and ${fixes} fixed${undo}` : ''}, but it uses ${r.detail}, which is left out while trying, so the try stopped there.${steps}`, 48);
   else if (r.outcome === 'still failing') await say(`The program was tried and ${r.fixed ? `${fixes} fixed${undo}, but it` : 'it'} still stops:\n\n${r.detail}\n\nRun it (F5) and use Ask AI on the error.${steps}`, 48);
   else if (r.outcome === 'gave up') await say(`The program was tried and stopped with an error the AI could not fix${r.fixed ? ` (${fixes} fixed${undo})` : ''}:\n\n${r.detail ?? ''}${steps}`, 48);
+}
+
+/**
+ * Tools > Run, Test and Fix with AI: the AI Wizard's try-and-fix on the open project, at any time. The program runs out of
+ * sight in the sandbox (tryProgram), and run-time errors go to the AI, at most RUN_AND_FIX_ROUNDS fixes, one undo step.
+ * The prompt budget follows the model's limit as the server reports it now.
+ */
+export function runTestAndFix(ide: IdeState, backend: Backend, doc: Document = document): Promise<void> {
+  if (ide.mode !== 'design') return Promise.resolve();
+  return exclusive(ide, async () => {
+    if (!ide.project.forms.length) { await messageBox98(doc, { prompt: 'The project has no form to try.', title: 'Run, Test and Fix', buttons: 48 }); return; }
+    const stored = await settingsOrSetup(ide, backend, doc);
+    if (!stored) return;
+    const contextTokens = await liveContextTokens(backend, stored);
+    await runAndFixAndReport(ide, backend, { ...stored, ...(contextTokens ? { contextTokens } : {}) }, doc, { title: 'Run, Test and Fix', always: true });
+  });
 }

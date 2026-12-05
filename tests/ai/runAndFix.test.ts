@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test, vi } from 'vitest';
-import { type Trial, runAndFix, tryProgram } from '../../src/ai/runAndFix';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { type Trial, runAndFix, runTestAndFix, tryProgram } from '../../src/ai/runAndFix';
 import { loadAiSettings } from '../../src/ai/settings';
 import type { Backend } from '../../src/backend/backend';
 import { IdeState } from '../../src/ide/ideState';
@@ -161,4 +161,45 @@ test('tryProgram tells what it does now', async () => {
   const r = await tryProgram(p, {} as Backend, document, { pauseMs: 0, onStep: s => steps.push(s) });
   expect(r.kind).toBe('ok');
   expect(steps.slice(0, 3)).toEqual(['Starting the program', 'Typing "12" into the text box', 'Typing "12" into the text box, then clicking Go']);
+});
+
+describe('Tools > Run, Test and Fix with AI', () => {
+  const box = () => document.querySelector('.dlg98')?.textContent ?? '';
+  const ok = () => [...document.querySelectorAll<HTMLButtonElement>('.dlg98 button')].find(b => b.textContent === 'OK')!.click();
+
+  test('tries the open program, fixes its run-time error with the AI as one undo step and says so', async () => {
+    const { p, ide, backend } = setup();
+    const done = runTestAndFix(ide, backend, document);
+    expect(ide.busy).toBe(true);
+    await vi.waitFor(() => expect(box()).toContain('one run-time error fixed'), { timeout: 5000 });
+    expect(document.querySelector('.dlg98 .title98, .dlg98')?.textContent).toContain('Run, Test and Fix');
+    ok();
+    await done;
+    expect(p.forms[0].code).toBe(fixed);
+    expect(backend.aiChat).toHaveBeenCalled();
+    expect(ide.busy).toBe(false);
+    ide.stack.undo();
+    expect(p.forms[0].code).toBe(broken);
+  });
+
+  test('a program without errors is reported too, and the AI is not asked', async () => {
+    const { p, ide, backend } = setup();
+    p.forms[0].code = fixed;
+    const done = runTestAndFix(ide, backend, document);
+    await vi.waitFor(() => expect(box()).toContain('ran without run-time errors'), { timeout: 5000 });
+    ok();
+    await done;
+    expect(backend.aiChat).not.toHaveBeenCalled();
+  });
+
+  test('does nothing while the IDE is busy or the program runs', async () => {
+    const { ide, backend } = setup();
+    ide.setBusy(true);
+    await runTestAndFix(ide, backend, document);
+    ide.setBusy(false);
+    ide.setMode('run');
+    await runTestAndFix(ide, backend, document);
+    expect(backend.aiChat).not.toHaveBeenCalled();
+    expect(document.querySelector('.dlg98')).toBeNull();
+  });
 });

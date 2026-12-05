@@ -128,7 +128,7 @@ export function holdDialog(doc: Document, label: string, extra: HTMLElement[] = 
  * Runs `task` as the one AI request of the IDE: none starts while another one runs, and the program cannot be started meanwhile
  * (IdeState.busy, which Start and Make respect).
  */
-async function exclusive(ide: IdeState, task: () => Promise<void>): Promise<void> {
+export async function exclusive(ide: IdeState, task: () => Promise<void>): Promise<void> {
   if (ide.busy) return;
   ide.setBusy(true);
   try { await task(); } finally { ide.setBusy(false); }
@@ -211,7 +211,7 @@ async function converseAbout(ide: IdeState, backend: Backend, doc: Document, o: 
 }
 
 /** The AI settings, or null after telling the user to set up the server (and opening Options on the AI tab). */
-async function settingsOrSetup(ide: IdeState, backend: Backend, doc: Document): Promise<AiSettings | null> {
+export async function settingsOrSetup(ide: IdeState, backend: Backend, doc: Document): Promise<AiSettings | null> {
   const settings = await loadAiSettings(backend);
   if (settings.model.trim()) return settings;
   await warn(doc, 'Set up the AI server first in Tools > Options > AI.');
